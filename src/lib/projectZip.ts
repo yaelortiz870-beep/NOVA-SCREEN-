@@ -9,7 +9,7 @@ import rawBuilderJson from '../../electron-builder.json?raw';
 import rawBuildBat from '../../build-windows.bat?raw';
 import rawOpenBat from '../../Abrir-NOVA-SCREEN.bat?raw';
 import rawReadmeWin from '../../README-WINDOWS.md?raw';
-import rawWorkflowYml from '../../.github/workflows/build-windows.yml?raw';
+import rawWorkflowYml from '../../workflows/build-windows.yml?raw';
 import rawPackageJson from '../../package.json?raw';
 import rawTsConfig from '../../tsconfig.json?raw';
 import rawViteConfig from '../../vite.config.ts?raw';
