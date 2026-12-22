@@ -1,5 +1,6 @@
 
 
+
 name: Build NOVA SCREEN Windows
 
 on:
@@ -16,15 +17,17 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Download project
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      - name: Install dependencies
+      - name: Install and fix dependencies
         working-directory: "NOVA-SCREEN-Windows-Complete (1)"
-        run: npm ci
+        run: npm install --save-dev esbuild@0.28.2
 
       - name: Build Windows executables
         working-directory: "NOVA-SCREEN-Windows-Complete (1)"
