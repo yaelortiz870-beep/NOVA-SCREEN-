@@ -16,6 +16,12 @@ if exist "release\NOVA SCREEN Setup.exe" (
   exit /b 0
 )
 
+if exist "release\NOVA SCREEN Portable.exe" (
+  echo Abriendo NOVA SCREEN Portable...
+  start "" "release\NOVA SCREEN Portable.exe"
+  exit /b 0
+)
+
 if exist "release\win-unpacked\NOVA SCREEN.exe" (
   echo Abriendo NOVA SCREEN...
   start "" "release\win-unpacked\NOVA SCREEN.exe"
@@ -32,8 +38,8 @@ if exist "node_modules\.bin\electron.cmd" (
 
 echo.
 echo Todavia no se ha generado el ejecutable de Windows en esta carpeta.
-echo Para crear "release\NOVA SCREEN Setup.exe", ejecuta "build-windows.bat"
-echo (una sola vez) o descarga el .EXE compilado desde GitHub Actions.
+echo Para crear "NOVA SCREEN Setup.exe" y "NOVA SCREEN Portable.exe",
+echo ejecuta "build-windows.bat" una sola vez o descarga el artefacto desde GitHub Actions.
 echo.
 pause
 exit /b 1

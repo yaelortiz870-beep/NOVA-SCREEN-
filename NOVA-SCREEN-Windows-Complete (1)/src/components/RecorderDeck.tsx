@@ -3,6 +3,7 @@ import {
   Camera,
   ChevronDown,
   Clock,
+  Copy,
   Crop,
   ExternalLink,
   History,
@@ -10,6 +11,7 @@ import {
   Maximize,
   Mic,
   MicOff,
+  Minus,
   Pause,
   PictureInPicture2,
   Play,
@@ -17,11 +19,13 @@ import {
   Square,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { getCopy } from '../i18n';
 import { formatDuration } from '../lib/storage';
 import type {
   AppSettings,
+  AppView,
   CaptureAreaMode,
   CustomRegion,
   DeviceOption,
@@ -29,11 +33,14 @@ import type {
   RecordingStatus,
   WebcamConfig,
 } from '../types';
+import { NovaLogo } from './NovaLogo';
 import { ToggleSwitch } from './ToggleSwitch';
 import { getFrameStyleCss, getShapeClasses } from './WebcamStudioModal';
 
 interface RecorderDeckProps {
   settings: AppSettings;
+  activeView: AppView;
+  onNavigate: (view: AppView) => void;
   recordMode: RecordMode;
   onChangeRecordMode: (m: RecordMode) => void;
   captureEnabled: boolean;
@@ -69,7 +76,6 @@ interface RecorderDeckProps {
   countdown: number;
   elapsedSeconds: number;
   onStartRecording: () => void;
-  onStartDemoRecording: () => void;
   onPauseResume: () => void;
   onStopRecording: () => void;
   onTakeScreenshot: () => void;
@@ -79,10 +85,16 @@ interface RecorderDeckProps {
   onCycleMaxDuration: () => void;
   onToggleExcludeWindow: () => void;
   historyCount: number;
+  isMaximized: boolean;
+  onMinimizeWindow: () => void;
+  onToggleMaximizeWindow: () => void;
+  onCloseWindow: () => void;
 }
 
 export function RecorderDeck({
   settings,
+  activeView,
+  onNavigate,
   recordMode,
   onChangeRecordMode,
   captureEnabled,
@@ -118,7 +130,6 @@ export function RecorderDeck({
   countdown,
   elapsedSeconds,
   onStartRecording,
-  onStartDemoRecording,
   onPauseResume,
   onStopRecording,
   onTakeScreenshot,
@@ -128,6 +139,10 @@ export function RecorderDeck({
   onCycleMaxDuration,
   onToggleExcludeWindow,
   historyCount,
+  isMaximized,
+  onMinimizeWindow,
+  onToggleMaximizeWindow,
+  onCloseWindow,
 }: RecorderDeckProps) {
   const t = getCopy(settings.language);
   const camPreviewRef = useRef<HTMLVideoElement>(null);
@@ -144,6 +159,13 @@ export function RecorderDeck({
   const isRec = recordingStatus === 'recording' || recordingStatus === 'paused';
   const isPaused = recordingStatus === 'paused';
   const isEs = settings.language === 'es';
+
+  const navItems: { id: AppView; label: string }[] = [
+    { id: 'recorder', label: t.nav.recorder },
+    { id: 'editor', label: t.nav.editor },
+    { id: 'history', label: t.nav.history },
+    { id: 'settings', label: t.nav.settings },
+  ];
 
   const handleWidthChange = (nextW: number) => {
     const w = Math.max(320, Math.min(3840, nextW || 320));
@@ -170,16 +192,17 @@ export function RecorderDeck({
   return (
     <section
       aria-label={isEs ? 'Panel principal de grabación' : 'Main recorder console'}
-      className="overflow-hidden rounded-2xl border border-[var(--nova-border-strong)] bg-[var(--nova-surface)] shadow-xl"
+      className="w-full overflow-hidden rounded-2xl border border-[var(--nova-border-strong)] bg-[var(--nova-surface)] shadow-2xl"
     >
-      {/* Compact studio sub-toolbar (mirrors reference image row directly below title bar) */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--nova-border)] px-5 py-3">
-        <div className="relative flex items-center gap-2">
+      {/* Integrated compact header bar (Mode selector | Embedded Navigation | Action controls + Window controls) */}
+      <div className="desktop-drag flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--nova-border)] px-4 py-2.5">
+        {/* Left: Recording Mode Selector */}
+        <div className="desktop-no-drag relative flex shrink-0 items-center">
           <select
             value={recordMode}
             onChange={(e) => onChangeRecordMode(e.target.value as RecordMode)}
             aria-label={isEs ? 'Modo de grabación' : 'Recording mode'}
-            className="cursor-pointer appearance-none rounded-lg bg-transparent py-1 pr-7 pl-1 text-sm font-semibold text-[var(--nova-text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nova-accent)]"
+            className="cursor-pointer appearance-none rounded-lg bg-transparent py-1 pr-6 pl-1 text-sm font-semibold text-[var(--nova-text)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nova-accent)]"
           >
             <option value="video" className="bg-[#0C1116] text-white">
               {t.modes.video}
@@ -191,10 +214,35 @@ export function RecorderDeck({
               {t.modes.audio}
             </option>
           </select>
-          <ChevronDown className="pointer-events-none absolute right-1 h-4 w-4 text-[var(--nova-text-muted)]" />
+          <ChevronDown className="pointer-events-none absolute right-0.5 h-4 w-4 text-[var(--nova-text-muted)]" />
         </div>
 
-        <div className="flex items-center gap-1.5">
+        {/* Center: Compact integrated Navigation (Inicio · Editor · Grabaciones · Configuración) */}
+        <nav
+          aria-label={isEs ? 'Navegación principal' : 'Main navigation'}
+          className="desktop-no-drag flex flex-wrap items-center justify-center gap-0.5 rounded-lg border border-[var(--nova-border-strong)] bg-[var(--nova-panel)]/85 p-0.5"
+        >
+          {navItems.map((nav) => {
+            const active = activeView === nav.id;
+            return (
+              <button
+                key={nav.id}
+                type="button"
+                onClick={() => onNavigate(nav.id)}
+                className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-[var(--nova-accent)]/15 text-[var(--nova-accent)] ring-1 ring-inset ring-[var(--nova-accent)]/40'
+                    : 'text-[var(--nova-text-muted)] hover:bg-[var(--nova-surface)] hover:text-[var(--nova-text)]'
+                }`}
+              >
+                {nav.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Right: Quick capture actions + Windows desktop controls in top-right corner */}
+        <div className="desktop-no-drag flex shrink-0 items-center gap-1.5">
           {typeof window !== 'undefined' && window.novaDesktop?.openBrowser ? (
             <button
               type="button"
@@ -203,7 +251,7 @@ export function RecorderDeck({
               className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--nova-border)] bg-[var(--nova-panel)] px-2.5 text-xs font-medium text-[var(--nova-text-muted)] transition-colors hover:border-[var(--nova-accent)] hover:text-[var(--nova-text)] whitespace-nowrap shrink-0"
             >
               <ExternalLink className="h-3.5 w-3.5 text-[var(--nova-accent)]" />
-              <span className="hidden sm:inline">{isEs ? 'Abrir navegador' : 'Open browser'}</span>
+              <span className="hidden xl:inline">{isEs ? 'Navegador' : 'Browser'}</span>
             </button>
           ) : (
             <a
@@ -214,44 +262,82 @@ export function RecorderDeck({
               className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--nova-border)] bg-[var(--nova-panel)] px-2.5 text-xs font-medium text-[var(--nova-text-muted)] transition-colors hover:border-[var(--nova-accent)] hover:text-[var(--nova-text)] whitespace-nowrap shrink-0"
             >
               <ExternalLink className="h-3.5 w-3.5 text-[var(--nova-accent)]" />
-              <span className="hidden sm:inline">{isEs ? 'Abrir navegador' : 'Open browser'}</span>
+              <span className="hidden xl:inline">{isEs ? 'Navegador' : 'Browser'}</span>
             </a>
           )}
+
+          {/* Independent still screenshot button (never starts video recording) */}
           <button
             type="button"
             onClick={onTakeScreenshot}
-            title={t.rec.screenshot}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--nova-border)] bg-[var(--nova-panel)] px-2.5 text-xs font-medium text-[var(--nova-text-muted)] transition-colors hover:border-[var(--nova-border-strong)] hover:text-[var(--nova-text)] whitespace-nowrap shrink-0"
+            title={isEs ? 'Tomar captura de pantalla (imagen PNG)' : 'Take still screenshot (PNG)'}
+            aria-label={t.rec.screenshot}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--nova-border)] bg-[var(--nova-panel)] px-2.5 text-xs font-medium text-[var(--nova-text-muted)] transition-colors hover:border-[var(--nova-accent)] hover:text-[var(--nova-text)] whitespace-nowrap shrink-0"
           >
-            <Camera className="h-3.5 w-3.5" />
+            <Camera className="h-3.5 w-3.5 text-[var(--nova-accent-alt)]" />
             <span className="hidden sm:inline">{t.rec.screenshot}</span>
           </button>
+
           <button
             type="button"
             onClick={onToggleFloatingPreview}
             title={t.rec.miniBar}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--nova-border)] bg-[var(--nova-panel)] px-2.5 text-xs font-medium text-[var(--nova-text-muted)] transition-colors hover:border-[var(--nova-border-strong)] hover:text-[var(--nova-text)] whitespace-nowrap shrink-0"
+            aria-label={t.rec.miniBar}
+            className="inline-flex h-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--nova-border)] bg-[var(--nova-panel)] px-2 text-xs font-medium text-[var(--nova-text-muted)] transition-colors hover:border-[var(--nova-border-strong)] hover:text-[var(--nova-text)] whitespace-nowrap shrink-0"
           >
             <PictureInPicture2 className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{t.rec.miniBar}</span>
           </button>
+
           <button
             type="button"
             onClick={onOpenSettings}
             title={t.nav.settings}
-            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--nova-border)] bg-[var(--nova-panel)] text-[var(--nova-text-muted)] transition-colors hover:border-[var(--nova-border-strong)] hover:text-[var(--nova-text)]"
             aria-label={t.nav.settings}
+            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-[var(--nova-border)] bg-[var(--nova-panel)] text-[var(--nova-text-muted)] transition-colors hover:border-[var(--nova-border-strong)] hover:text-[var(--nova-text)] shrink-0"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
           </button>
+
+          <span className="mx-0.5 h-5 w-px bg-[var(--nova-border-strong)]" aria-hidden="true" />
+
+          {/* Window controls moved to top-right corner of the compact panel */}
+          <div className="flex items-center overflow-hidden rounded-lg border border-[var(--nova-border)] bg-[var(--nova-panel)]/70">
+            <button
+              type="button"
+              onClick={onMinimizeWindow}
+              title={isEs ? 'Minimizar' : 'Minimize'}
+              aria-label={isEs ? 'Minimizar' : 'Minimize'}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center text-[var(--nova-text-muted)] transition-colors hover:bg-[var(--nova-surface)] hover:text-[var(--nova-text)]"
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleMaximizeWindow}
+              title={isMaximized ? (isEs ? 'Restaurar' : 'Restore') : isEs ? 'Maximizar' : 'Maximize'}
+              aria-label={isMaximized ? (isEs ? 'Restaurar' : 'Restore') : isEs ? 'Maximizar' : 'Maximize'}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center text-[var(--nova-text-muted)] transition-colors hover:bg-[var(--nova-surface)] hover:text-[var(--nova-text)]"
+            >
+              {isMaximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+            </button>
+            <button
+              type="button"
+              onClick={onCloseWindow}
+              title={isEs ? 'Cerrar' : 'Close'}
+              aria-label={isEs ? 'Cerrar' : 'Close'}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center text-[var(--nova-text-muted)] transition-colors hover:bg-red-500 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Main 5-panel horizontal studio deck */}
-      <div className="grid grid-cols-1 gap-3.5 p-5 sm:grid-cols-2 lg:grid-cols-[1.15fr_1fr_0.95fr_1.05fr_0.95fr]">
+      <div className="grid grid-cols-1 gap-3.5 p-4 sm:grid-cols-2 lg:grid-cols-[1.15fr_1fr_0.95fr_1.05fr_0.95fr]">
         {/* Panel A: Screen Selection */}
         <div
-          className={`flex min-h-[196px] flex-col justify-between rounded-xl border p-4 transition-colors ${
+          className={`flex min-h-[192px] flex-col justify-between rounded-xl border p-4 transition-colors ${
             captureEnabled && recordMode === 'video'
               ? 'border-[var(--nova-border-strong)] bg-[var(--nova-panel)]'
               : 'border-[var(--nova-border)] bg-[var(--nova-panel)]/55 opacity-75'
@@ -359,7 +445,7 @@ export function RecorderDeck({
 
         {/* Panel B: Webcam */}
         <div
-          className={`flex min-h-[196px] flex-col justify-between rounded-xl border p-4 transition-colors ${
+          className={`flex min-h-[192px] flex-col justify-between rounded-xl border p-4 transition-colors ${
             webcamConfig.enabled
               ? 'border-[var(--nova-border-strong)] bg-[var(--nova-panel)]'
               : 'border-[var(--nova-border)] bg-[var(--nova-panel)]/55'
@@ -444,7 +530,7 @@ export function RecorderDeck({
 
         {/* Panel C: System Sound */}
         <div
-          className={`flex min-h-[196px] flex-col justify-between rounded-xl border p-4 transition-colors ${
+          className={`flex min-h-[192px] flex-col justify-between rounded-xl border p-4 transition-colors ${
             systemSoundEnabled
               ? 'border-[var(--nova-border-strong)] bg-[var(--nova-panel)]'
               : 'border-[var(--nova-border)] bg-[var(--nova-panel)]/55'
@@ -493,7 +579,7 @@ export function RecorderDeck({
 
         {/* Panel D: Microphone */}
         <div
-          className={`flex min-h-[196px] flex-col justify-between rounded-xl border p-4 transition-colors ${
+          className={`flex min-h-[192px] flex-col justify-between rounded-xl border p-4 transition-colors ${
             micEnabled
               ? 'border-[var(--nova-border-strong)] bg-[var(--nova-panel)]'
               : 'border-[var(--nova-border)] bg-[var(--nova-panel)]/55'
@@ -585,93 +671,103 @@ export function RecorderDeck({
           </div>
         </div>
 
-        {/* Panel E: Big REC Button */}
-        <div className="flex min-h-[196px] flex-col items-center justify-center gap-3 rounded-xl border border-[var(--nova-border)] bg-[var(--nova-panel)]/40 p-4 sm:col-span-2 lg:col-span-1">
-          {!isRec ? (
-            <>
-              <button
-                type="button"
-                onClick={onStartRecording}
-                disabled={recordingStatus === 'countdown' || recordingStatus === 'saving'}
-                className="group relative flex h-[96px] w-[96px] cursor-pointer items-center justify-center rounded-full border-[5px] border-white/10 transition-transform duration-150 hover:scale-105 active:scale-95 disabled:cursor-wait"
-                style={{
-                  boxShadow: '0 0 0 1px var(--nova-border-strong), 0 12px 30px -10px var(--nova-glow)',
-                }}
-              >
-                <span
-                  className="flex h-[74px] w-[74px] items-center justify-center rounded-full text-lg font-bold tracking-wider transition-opacity group-hover:opacity-95"
-                  style={{
-                    background:
-                      settings.accent === 'turquoise'
-                        ? '#00D4C8'
-                        : settings.accent === 'neon'
-                        ? '#22FF88'
-                        : 'linear-gradient(135deg, #22FF88 0%, #00D4C8 100%)',
-                    color: '#04140B',
-                  }}
-                >
-                  {recordingStatus === 'countdown'
-                    ? countdown
-                    : recordingStatus === 'saving'
-                    ? '…'
-                    : t.rec.start}
-                </span>
-              </button>
+        {/* Panel E: Single Primary Circular REC / STOP Button (no Grabar demo button) */}
+        <div className="flex min-h-[192px] flex-col items-center justify-center gap-3 rounded-xl border border-[var(--nova-border)] bg-[var(--nova-panel)]/40 p-4 sm:col-span-2 lg:col-span-1">
+          <button
+            type="button"
+            onClick={isRec ? onStopRecording : onStartRecording}
+            disabled={recordingStatus === 'countdown' || recordingStatus === 'saving'}
+            title={
+              isRec
+                ? isEs
+                  ? 'Detener grabación'
+                  : 'Stop recording'
+                : isEs
+                ? 'Iniciar grabación'
+                : 'Start recording'
+            }
+            aria-label={isRec ? t.rec.stop : t.rec.start}
+            className="group relative flex h-[100px] w-[100px] cursor-pointer items-center justify-center rounded-full border-[5px] border-white/10 transition-transform duration-150 hover:scale-105 active:scale-95 disabled:cursor-wait"
+            style={{
+              boxShadow: isRec
+                ? '0 0 0 1px rgba(239,68,68,0.55), 0 12px 30px -10px rgba(239,68,68,0.55)'
+                : '0 0 0 1px var(--nova-border-strong), 0 12px 30px -10px var(--nova-glow)',
+            }}
+          >
+            <span
+              className={`flex h-[78px] w-[78px] items-center justify-center rounded-full transition-all group-hover:opacity-95 ${
+                isRec ? 'nova-rec-active' : ''
+              }`}
+              style={{
+                background: isRec
+                  ? '#EF4444'
+                  : settings.accent === 'turquoise'
+                  ? '#00D4C8'
+                  : settings.accent === 'neon'
+                  ? '#22FF88'
+                  : 'linear-gradient(135deg, #22FF88 0%, #00D4C8 100%)',
+                color: isRec ? '#FFFFFF' : '#04140B',
+              }}
+            >
+              {isRec ? (
+                <Square className="h-7 w-7 fill-current" />
+              ) : recordingStatus === 'countdown' ? (
+                <span className="text-2xl font-bold">{countdown}</span>
+              ) : recordingStatus === 'saving' ? (
+                <span className="text-lg font-bold">…</span>
+              ) : (
+                <span className="text-lg font-bold tracking-wider">{t.rec.start}</span>
+              )}
+            </span>
+          </button>
 
-              <div className="font-mono-tabular text-xs font-medium text-[var(--nova-text-muted)]">
-                {recordingStatus === 'saving' ? t.rec.saving : '00:00:00'}
-              </div>
+          <div className="flex items-center gap-2 font-mono-tabular text-xs font-semibold text-[var(--nova-text-muted)]">
+            {isRec && <span className={`h-2 w-2 rounded-full bg-red-500 ${isPaused ? 'opacity-40' : ''}`} />}
+            <span className={isRec ? 'text-[var(--nova-text)]' : ''}>
+              {recordingStatus === 'saving'
+                ? t.rec.saving
+                : isRec
+                ? formatDuration(elapsedSeconds)
+                : '00:00:00'}
+            </span>
+          </div>
 
-              <button
-                type="button"
-                onClick={onStartDemoRecording}
-                disabled={recordingStatus !== 'idle'}
-                className="cursor-pointer rounded-full border border-[var(--nova-border-strong)] bg-[var(--nova-surface)] px-3.5 py-1.5 text-[11px] font-medium text-[var(--nova-text-muted)] transition-colors hover:border-[var(--nova-accent)] hover:text-[var(--nova-text)] disabled:opacity-45 whitespace-nowrap"
-              >
-                {t.rec.demoTest}
-              </button>
-            </>
-          ) : (
-            <div className="flex flex-col items-center gap-3">
-              <div className="nova-rec-active flex items-center gap-2 rounded-full border border-red-500/40 bg-red-500/15 px-3 py-1">
-                <span className={`h-2 w-2 rounded-full bg-red-500 ${isPaused ? 'opacity-45' : ''}`} />
-                <span className="font-mono-tabular text-sm font-semibold text-white">
-                  {formatDuration(elapsedSeconds)}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onPauseResume}
-                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--nova-border-strong)] bg-[var(--nova-surface)] px-3.5 text-xs font-semibold text-[var(--nova-text)] transition-colors hover:border-[var(--nova-accent)]"
-                >
-                  {isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
-                  {isPaused ? t.rec.resume : t.rec.pause}
-                </button>
-                <button
-                  type="button"
-                  onClick={onStopRecording}
-                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl bg-red-500 px-3.5 text-xs font-semibold text-white transition-opacity hover:opacity-90"
-                >
-                  <Square className="h-3.5 w-3.5 fill-current" />
-                  {t.rec.stop}
-                </button>
-              </div>
-            </div>
+          {isRec && (
+            <button
+              type="button"
+              onClick={onPauseResume}
+              className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--nova-border-strong)] bg-[var(--nova-surface)] px-3 text-[11px] font-medium text-[var(--nova-text)] transition-colors hover:border-[var(--nova-accent)]"
+            >
+              {isPaused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+              {isPaused ? t.rec.resume : t.rec.pause}
+            </button>
           )}
         </div>
       </div>
 
-      {/* Bottom studio bar (matches red-highlighted Recording History strip in reference image) */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--nova-border)] bg-[var(--nova-panel)]/45 px-5 py-3">
-        <div className="flex flex-wrap items-center gap-5">
+      {/* Bottom studio bar: Original NOVA SCREEN logo & name in bottom-left + status controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--nova-border)] bg-[var(--nova-panel)]/45 px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-4">
+          {/* Original NOVA SCREEN icon + wordmark placed in bottom-left corner */}
+          <button
+            type="button"
+            onClick={() => onNavigate('recorder')}
+            className="flex cursor-pointer items-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <NovaLogo size={22} />
+            <span className="text-xs font-bold tracking-tight text-[var(--nova-text)]">
+              NOVA SCREEN
+            </span>
+          </button>
+
+          <span className="hidden h-4 w-px bg-[var(--nova-border-strong)] sm:inline-block" aria-hidden="true" />
+
           <button
             type="button"
             onClick={onOpenHistory}
-            className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold tracking-wide text-[var(--nova-text)] transition-colors hover:text-[var(--nova-accent)] whitespace-nowrap shrink-0"
+            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold tracking-wide text-[var(--nova-text)] transition-colors hover:text-[var(--nova-accent)] whitespace-nowrap shrink-0"
           >
-            <History className="h-4 w-4 text-[var(--nova-accent)]" />
+            <History className="h-3.5 w-3.5 text-[var(--nova-accent)]" />
             <span>{t.footer.history}</span>
             <span className="font-mono-tabular text-[var(--nova-text-muted)]">({historyCount})</span>
           </button>
@@ -694,12 +790,12 @@ export function RecorderDeck({
             </span>
           </button>
 
-          <span className="hidden h-4 w-px bg-[var(--nova-border-strong)] sm:inline-block" aria-hidden="true" />
+          <span className="hidden h-4 w-px bg-[var(--nova-border-strong)] md:inline-block" aria-hidden="true" />
 
           <button
             type="button"
             onClick={onToggleExcludeWindow}
-            className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-[var(--nova-text-muted)] transition-colors hover:text-[var(--nova-text)] whitespace-nowrap shrink-0"
+            className="hidden cursor-pointer items-center gap-1.5 text-xs text-[var(--nova-text-muted)] transition-colors hover:text-[var(--nova-text)] whitespace-nowrap shrink-0 md:inline-flex"
           >
             <span>
               {t.footer.excludeWindow}:{' '}

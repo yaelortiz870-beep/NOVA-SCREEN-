@@ -1,0 +1,79 @@
+name: Build Windows Installer (NOVA SCREEN Setup.exe + Portable.exe)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+env:
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+  DEBUG: 'electron-builder'
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify official Windows icons exist
+        shell: pwsh
+        run: |
+          if (!(Test-Path "public/assets/nova-screen-icon.ico")) { throw "Missing nova-screen-icon.ico" }
+          if (!(Test-Path "public/assets/nova-screen-icon.png")) { throw "Missing nova-screen-icon.png" }
+
+      - name: Install dependencies
+        run: npm.cmd install --no-audit --no-fund --loglevel=info
+
+      - name: Install bundled FFmpeg & FFprobe binaries for Windows
+        run: npm.cmd install --save-exact ffmpeg-static ffprobe-static --no-audit --no-fund --loglevel=info
+
+      - name: Verify bundled ffmpeg.exe & ffprobe.exe exist
+        shell: pwsh
+        run: |
+          $ff = "node_modules/ffmpeg-static/ffmpeg.exe"
+          $fp = "node_modules/ffprobe-static/bin/win32/x64/ffprobe.exe"
+          if (!(Test-Path $ff)) { throw "Missing bundled ffmpeg.exe at $ff" }
+          if (!(Test-Path $fp)) { throw "Missing bundled ffprobe.exe at $fp" }
+          & $ff -version | Select-Object -First 1
+          & $fp -version | Select-Object -First 1
+
+      - name: Install Electron & electron-builder locally
+        run: npm.cmd install -D electron electron-builder --no-audit --no-fund --loglevel=info
+
+      - name: TypeScript validation
+        run: npm.cmd run lint
+
+      - name: Build renderer bundle
+        run: npm.cmd run build
+
+      - name: Build Windows NSIS Setup.exe & Portable.exe (without NPX)
+        shell: cmd
+        run: node_modules\.bin\electron-builder.cmd --win --x64 --config electron-builder.json --publish never
+
+      - name: Verify Setup.exe and Portable.exe exist, size is valid, and PE header is valid
+        shell: pwsh
+        run: |
+          foreach ($exe in @("release/NOVA SCREEN Setup.exe", "release/NOVA SCREEN Portable.exe")) {
+            if (!(Test-Path -LiteralPath $exe)) { throw "Missing executable: $exe" }
+            $item = Get-Item -LiteralPath $exe
+            $mb = [math]::Round($item.Length / 1MB, 2)
+            if ($item.Length -lt 40000000) { throw "$exe too small: $mb MB" }
+            $bytes = [System.IO.File]::ReadAllBytes($item.FullName)
+            if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) { throw "$exe invalid PE MZ header" }
+            Write-Host "Verified valid Windows executable: $exe ($mb MB)"
+          }
+
+      - name: Upload NOVA SCREEN Setup.exe & Portable.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-SCREEN-Windows-EXE-and-Portable
+          path: |
+            release/NOVA SCREEN Setup.exe
+            release/NOVA SCREEN Portable.exe
+          if-no-files-found: error

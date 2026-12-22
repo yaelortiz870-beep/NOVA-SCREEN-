@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('novaDesktop', {
   isWindowMaximized: () => ipcRenderer.invoke('nova:window-is-maximized'),
   closeWindow: () => ipcRenderer.invoke('nova:window-close'),
   setMiniMode: (enabled) => ipcRenderer.invoke('nova:window-set-mini', enabled),
+  resizeForView: (view) => ipcRenderer.invoke('nova:window-resize-for-view', view),
   onMaximizedChange: (callback) => {
     const handler = (_event, isMax) => callback(Boolean(isMax));
     ipcRenderer.on('nova:maximized-change', handler);
@@ -19,7 +20,11 @@ contextBridge.exposeInMainWorld('novaDesktop', {
   chooseFolder: (currentPath) => ipcRenderer.invoke('nova:choose-folder', currentPath),
   getDefaultFolder: () => ipcRenderer.invoke('nova:get-default-folder'),
   saveRecording: (payload) => ipcRenderer.invoke('nova:save-recording', payload),
+  readRecordingFile: (filePath) => ipcRenderer.invoke('nova:read-recording-file', filePath),
   saveScreenshot: (payload) => ipcRenderer.invoke('nova:save-screenshot', payload),
+  getMediaToolsStatus: () => ipcRenderer.invoke('nova:get-media-tools-status'),
+  probeVideo: (filePath) => ipcRenderer.invoke('nova:probe-video', filePath),
+  remuxToMp4: (inputPath, outputPath) => ipcRenderer.invoke('nova:remux-to-mp4', inputPath, outputPath),
   showInFolder: (targetPath) => ipcRenderer.invoke('nova:show-in-folder', targetPath),
   setContentProtection: (enabled) => ipcRenderer.invoke('nova:set-content-protection', enabled),
   setAlwaysOnTop: (enabled) => ipcRenderer.invoke('nova:set-always-on-top', enabled),

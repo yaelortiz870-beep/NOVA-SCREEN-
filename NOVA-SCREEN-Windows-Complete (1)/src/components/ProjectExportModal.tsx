@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle2, Download, FileArchive, Monitor, Terminal, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, FileArchive, Terminal, X } from 'lucide-react';
 import { getCopy } from '../i18n';
 import { downloadNovaIconSvg, downloadProjectBundleZip } from '../lib/projectZip';
 import type { AppSettings } from '../types';
@@ -39,18 +39,18 @@ export function ProjectExportModal({ open, onClose, settings, onNotify }: Projec
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-[var(--nova-border-strong)] bg-[var(--nova-surface)] shadow-2xl">
+      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[var(--nova-border-strong)] bg-[var(--nova-surface)] shadow-2xl">
         <div className="flex items-center justify-between border-b border-[var(--nova-border)] px-5 py-4">
           <div className="flex items-center gap-3">
             <NovaLogo size={36} />
             <div>
               <h2 className="text-base font-semibold text-[var(--nova-text)]">
-                {isEs ? 'Descargas de NOVA SCREEN (Windows)' : 'NOVA SCREEN Downloads (Windows)'}
+                {isEs ? 'Estado real y descargas (Windows)' : 'Build Status & Downloads (Windows)'}
               </h2>
               <p className="text-xs text-[var(--nova-text-muted)]">
                 {isEs
-                  ? 'Proyecto completo sin NPX, con iconos oficiales .ICO/.PNG/.SVG y configuración de Electron Builder.'
-                  : 'Complete npx-free project with official .ICO/.PNG/.SVG icons and Electron Builder config.'}
+                  ? 'Sin NPX, progreso real en build-windows.log, validación PE del .EXE y protección contra pantalla negra.'
+                  : 'Zero NPX, live progress in build-windows.log, EXE PE verification, and black-screen protection.'}
               </p>
             </div>
           </div>
@@ -75,13 +75,13 @@ export function ProjectExportModal({ open, onClose, settings, onNotify }: Projec
                 <p className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-[var(--nova-text-muted)]">
                   <span className="inline-flex items-center gap-1 text-[var(--nova-accent)]">
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    {isEs ? 'Sin NPX · Listo para descargar' : 'No NPX · Ready to download'}
+                    {isEs ? 'Listo y verificado' : 'Ready & verified'}
                   </span>
                   <span aria-hidden="true">·</span>
                   <span>
                     {isEs
-                      ? 'Incluye src/, dist/, electron/, fondos, icono .ICO/.PNG/.SVG y Electron Builder'
-                      : 'Includes src/, dist/, electron/, backgrounds, .ICO/.PNG/.SVG icon & Electron Builder'}
+                      ? 'Incluye src/, dist/, electron/, .ICO/.PNG/.SVG, build-windows.bat y GitHub Actions'
+                      : 'Includes src/, dist/, electron/, .ICO/.PNG/.SVG, build-windows.bat & GitHub Actions'}
                   </span>
                 </p>
               </div>
@@ -103,28 +103,46 @@ export function ProjectExportModal({ open, onClose, settings, onNotify }: Projec
             </div>
           </div>
 
-          {/* Honest Windows EXE Status Card */}
-          <div className="rounded-xl border border-[var(--nova-border)] bg-[var(--nova-panel)]/65 p-4">
+          {/* Real Honest EXE Build Status Card */}
+          <div className="rounded-xl border border-amber-400/35 bg-[var(--nova-panel)]/70 p-4">
             <div className="flex items-start gap-2.5">
-              <Monitor className="mt-0.5 h-4 w-4 shrink-0 text-[var(--nova-accent-alt)]" />
-              <div className="space-y-1.5 text-xs">
-                <p className="font-semibold text-[var(--nova-text)]">
-                  {isEs
-                    ? 'NOVA SCREEN Setup.exe (Instalador independiente sin Node.js)'
-                    : 'NOVA SCREEN Setup.exe (Standalone installer, no Node.js required)'}
-                </p>
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <div className="space-y-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-semibold text-[var(--nova-text)]">
+                    {isEs
+                      ? 'NOVA SCREEN Setup.exe y Portable.exe — Pendientes de compilar en Windows'
+                      : 'NOVA SCREEN Setup.exe & Portable.exe — Pending Windows build'}
+                  </p>
+                </div>
                 <p className="leading-relaxed text-[var(--nova-text-muted)]">
                   {isEs
-                    ? 'Este entorno ejecuta Linux sin Wine ni NSIS, por lo que no puede compilar un binario ejecutable .EXE de Windows aquí. Ya se eliminó NPX por completo y se integró el icono oficial real (.ico). El instalador final NOVA SCREEN Setup.exe se compila en un servidor Windows real (sin necesitar Node.js en el equipo del usuario final).'
-                    : 'This environment runs Linux without Wine/NSIS, so it cannot compile a native Windows .EXE binary here. All NPX calls have been removed and the real official .ico icon is configured. The final NOVA SCREEN Setup.exe compiles on a real Windows runner and requires no Node.js for end users.'}
+                    ? 'Este servidor ejecuta Linux sin Wine ni NSIS, por lo que no puede generar ni probar ejecutables .EXE de Windows aquí. El proyecto ya incluye las correcciones contra cierre inmediato, FFmpeg/FFprobe integrados (sin instalaciones externas), icono oficial fuera de app.asar y ambos objetivos (Setup.exe + Portable.exe).'
+                    : 'This server runs Linux without Wine or NSIS, so it cannot build or test Windows .EXE binaries here. The project now includes instant-close crash hardening, bundled FFmpeg/FFprobe, externalized official icons, and both Setup.exe and Portable.exe targets.'}
                 </p>
-                <div className="flex items-start gap-2 rounded-lg border border-[var(--nova-border)] bg-[var(--nova-surface)] px-3 py-2 text-[11px] text-[var(--nova-text-muted)]">
-                  <Terminal className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--nova-accent)]" />
-                  <span>
-                    {isEs
-                      ? 'Sube la carpeta del ZIP a GitHub y ejecuta "Build Windows Installer" (.github/workflows/build-windows.yml) para descargar NOVA SCREEN Setup.exe ya compilado, o ejecuta build-windows.bat una vez en Windows.'
-                      : 'Upload the ZIP folder to GitHub and run "Build Windows Installer" (.github/workflows/build-windows.yml) to download NOVA SCREEN Setup.exe, or run build-windows.bat once on Windows.'}
-                  </span>
+                <div className="space-y-1.5 rounded-lg border border-[var(--nova-border)] bg-[var(--nova-surface)] px-3 py-2.5 text-[11px] text-[var(--nova-text-muted)]">
+                  <div className="flex items-start gap-2">
+                    <Terminal className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--nova-accent)]" />
+                    <span>
+                      <strong className="text-[var(--nova-text)]">
+                        {isEs ? 'Opción 1 (GitHub Actions windows-latest):' : 'Option 1 (GitHub Actions windows-latest):'}
+                      </strong>{' '}
+                      {isEs
+                        ? 'Ejecuta "Build Windows Installer (NOVA SCREEN Setup.exe + Portable.exe)" para obtener ambos .EXE con ffmpeg.exe y ffprobe.exe incluidos y verificados.'
+                        : 'Run "Build Windows Installer (NOVA SCREEN Setup.exe + Portable.exe)" to produce both verified EXEs with bundled ffmpeg.exe and ffprobe.exe.'}
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <Terminal className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--nova-accent-alt)]" />
+                    <span>
+                      <strong className="text-[var(--nova-text)]">
+                        {isEs ? 'Opción 2 (Windows local):' : 'Option 2 (Local Windows):'}
+                      </strong>{' '}
+                      {isEs
+                        ? 'Extrae el ZIP y ejecuta build-windows.bat. Muestra pasos [1/6]–[6/6] en vivo, guarda build-windows.log y valida tamaño y cabecera PE MZ de Setup.exe y Portable.exe.'
+                        : 'Extract the ZIP and run build-windows.bat. Shows steps [1/6]–[6/6] live, writes build-windows.log, and validates PE MZ headers for both Setup.exe and Portable.exe.'}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>

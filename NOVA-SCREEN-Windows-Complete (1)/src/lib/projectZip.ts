@@ -1,4 +1,3 @@
-
 import JSZip from 'jszip';
 import type { AppSettings } from '../types';
 import { triggerDownload } from './storage';
@@ -10,7 +9,7 @@ import rawBuilderJson from '../../electron-builder.json?raw';
 import rawBuildBat from '../../build-windows.bat?raw';
 import rawOpenBat from '../../Abrir-NOVA-SCREEN.bat?raw';
 import rawReadmeWin from '../../README-WINDOWS.md?raw';
-import rawWorkflowYml from '../../../.github/workflows/build-windows.yml?raw';
+import rawWorkflowYml from '../../.github/workflows/build-windows.yml?raw';
 import rawPackageJson from '../../package.json?raw';
 import rawTsConfig from '../../tsconfig.json?raw';
 import rawViteConfig from '../../vite.config.ts?raw';
@@ -30,6 +29,7 @@ import rawNovaLogo from '../components/NovaLogo.tsx?raw';
 import rawToggleSwitch from '../components/ToggleSwitch.tsx?raw';
 import rawCustomRegion from '../components/CustomRegionModal.tsx?raw';
 import rawWebcamStudio from '../components/WebcamStudioModal.tsx?raw';
+import rawWebcamOverlay from '../components/WebcamFloatingOverlay.tsx?raw';
 import rawDesktopPicker from '../components/DesktopSourcePickerModal.tsx?raw';
 import rawRecorderDeck from '../components/RecorderDeck.tsx?raw';
 import rawFloatingBar from '../components/FloatingBar.tsx?raw';
@@ -85,6 +85,7 @@ export async function downloadProjectBundleZip(settings: AppSettings): Promise<v
   zip.file('src/components/ToggleSwitch.tsx', rawToggleSwitch);
   zip.file('src/components/CustomRegionModal.tsx', rawCustomRegion);
   zip.file('src/components/WebcamStudioModal.tsx', rawWebcamStudio);
+  zip.file('src/components/WebcamFloatingOverlay.tsx', rawWebcamOverlay);
   zip.file('src/components/DesktopSourcePickerModal.tsx', rawDesktopPicker);
   zip.file('src/components/RecorderDeck.tsx', rawRecorderDeck);
   zip.file('src/components/FloatingBar.tsx', rawFloatingBar);

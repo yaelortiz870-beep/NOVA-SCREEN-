@@ -52,12 +52,44 @@ export async function ensurePersonSegmenter(): Promise<ImageSegmenter | null> {
         return seg;
       } catch {
         segmenterStatus = 'unavailable';
+        segmenterPromise = null;
         return null;
       }
     }
   })();
 
   return segmenterPromise;
+}
+
+/**
+ * Safely creates an HTMLImageElement for webcam backgrounds without triggering
+ * CORS failures on data: URLs or local Electron file:// bundled images.
+ */
+export function loadSafeBgImage(url: string): HTMLImageElement {
+  const img = new Image();
+  if (/^https?:\/\//i.test(url)) {
+    img.crossOrigin = 'anonymous';
+  }
+  img.src = url;
+  return img;
+}
+
+let cachedFgCanvas: HTMLCanvasElement | null = null;
+let cachedFgCtx: CanvasRenderingContext2D | null = null;
+
+function getScratchFgCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
+  if (!cachedFgCanvas) {
+    cachedFgCanvas = document.createElement('canvas');
+    cachedFgCtx = cachedFgCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (cachedFgCanvas.width !== w || cachedFgCanvas.height !== h) {
+    cachedFgCanvas.width = w;
+    cachedFgCanvas.height = h;
+  }
+  const ctx = cachedFgCtx || cachedFgCanvas.getContext('2d', { willReadFrequently: true })!;
+  cachedFgCtx = ctx;
+  ctx.clearRect(0, 0, w, h);
+  return { canvas: cachedFgCanvas, ctx };
 }
 
 function hexToRgb(hex: string) {
@@ -102,10 +134,18 @@ export function drawBackgroundLayer(
     return;
   }
 
-  if (cfg.bgMode === 'blur' && video && video.readyState >= 2) {
+  if (cfg.bgMode === 'blur' && video && video.readyState >= 2 && video.videoWidth > 0) {
     ctx.save();
     ctx.filter = `blur(${Math.max(4, cfg.bgBlurAmount)}px)`;
-    ctx.drawImage(video, 0, 0, w, h);
+    if (cfg.mirror) {
+      ctx.translate(w, 0);
+      ctx.scale(-1, 1);
+    }
+    const scale = Math.max(w / video.videoWidth, h / video.videoHeight);
+    const dw = video.videoWidth * scale;
+    const dh = video.videoHeight * scale;
+    // Slight overscan avoids translucent dark edges from Gaussian blur
+    ctx.drawImage(video, (w - dw) / 2 - 6, (h - dh) / 2 - 6, dw + 12, dh + 12);
     ctx.restore();
     return;
   }
@@ -147,11 +187,8 @@ export function compositeWebcamFrame(
     return;
   }
 
-  // Draw foreground video into a scratch canvas
-  const fgCanvas = document.createElement('canvas');
-  fgCanvas.width = w;
-  fgCanvas.height = h;
-  const fctx = fgCanvas.getContext('2d', { willReadFrequently: true })!;
+  // Draw foreground video into a reused scratch canvas (zero per-frame GC allocation)
+  const { canvas: fgCanvas, ctx: fctx } = getScratchFgCanvas(w, h);
   fctx.save();
   if (cfg.mirror) {
     fctx.translate(w, 0);

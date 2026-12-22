@@ -22,14 +22,25 @@ export function DesktopSourcePickerModal({
   const [sources, setSources] = useState<DesktopCaptureSource[]>([]);
   const [tab, setTab] = useState<'all' | 'screen' | 'window'>(initialTab);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [browserUrl, setBrowserUrl] = useState('https://www.google.com');
 
   const loadSources = async () => {
     if (!window.novaDesktop) return;
     setLoading(true);
+    setLoadError(null);
     try {
       const list = await window.novaDesktop.getSources();
       setSources(list);
+    } catch (err) {
+      setSources([]);
+      setLoadError(
+        err instanceof Error && err.message
+          ? err.message
+          : isEs
+          ? 'Windows no permitió enumerar pantallas o ventanas abiertas.'
+          : 'Windows could not enumerate open screens or windows.'
+      );
     } finally {
       setLoading(false);
     }
@@ -169,13 +180,19 @@ export function DesktopSourcePickerModal({
                     ? isEs
                       ? 'Buscando pantallas y ventanas abiertas…'
                       : 'Scanning open screens and windows…'
+                    : loadError
+                    ? isEs
+                      ? 'Error al obtener pantallas o ventanas'
+                      : 'Failed to list screens or windows'
                     : isEs
                     ? 'No se detectó ninguna ventana abierta en esta categoría'
                     : 'No open windows detected in this category'}
                 </p>
                 {!loading && (
                   <p className="max-w-md text-xs text-[var(--nova-text-muted)]">
-                    {isEs
+                    {loadError
+                      ? loadError
+                      : isEs
                       ? 'Pulsa "Abrir navegador" para lanzar Chrome/Edge y luego "Actualizar", o cambia a la pestaña Pantallas para grabar toda tu pantalla.'
                       : 'Click "Open browser" to launch your browser and refresh, or switch to Screens to record the full display.'}
                   </p>

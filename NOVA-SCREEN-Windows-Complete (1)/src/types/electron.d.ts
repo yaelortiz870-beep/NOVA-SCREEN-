@@ -7,6 +7,13 @@ export interface DesktopCaptureSource {
   appIcon: string;
 }
 
+export interface MediaToolInfo {
+  available: boolean;
+  path: string;
+  source: 'bundled' | 'system' | 'missing';
+  version: string;
+}
+
 export interface NovaDesktopBridge {
   isDesktop: boolean;
   platform: string;
@@ -15,6 +22,7 @@ export interface NovaDesktopBridge {
   isWindowMaximized: () => Promise<boolean>;
   closeWindow: () => Promise<void>;
   setMiniMode: (enabled: boolean) => Promise<boolean>;
+  resizeForView?: (view: string) => Promise<boolean>;
   onMaximizedChange: (callback: (isMaximized: boolean) => void) => () => void;
   getSources: () => Promise<DesktopCaptureSource[]>;
   openBrowser: (url?: string) => Promise<boolean>;
@@ -25,12 +33,17 @@ export interface NovaDesktopBridge {
     buffer: ArrayBuffer;
     filename: string;
     folder?: string;
-  }) => Promise<{ fullPath: string; folder: string; filename: string }>;
+    format?: 'mp4' | 'webm';
+  }) => Promise<{ fullPath: string; folder: string; filename: string; convertedToMp4?: boolean }>;
+  readRecordingFile: (filePath: string) => Promise<{ base64: string; mimeType: string; size: number }>;
   saveScreenshot: (payload: {
     dataUrl: string;
     filename: string;
     folder?: string;
   }) => Promise<{ fullPath: string; folder: string; filename: string }>;
+  getMediaToolsStatus?: () => Promise<{ ffmpeg: MediaToolInfo; ffprobe: MediaToolInfo }>;
+  probeVideo?: (filePath: string) => Promise<{ ok: boolean; data?: unknown; error?: string; toolPath?: string }>;
+  remuxToMp4?: (inputPath: string, outputPath?: string) => Promise<{ ok: boolean; mode?: string; outputPath?: string; error?: string }>;
   showInFolder: (targetPath?: string) => Promise<boolean>;
   setContentProtection: (enabled: boolean) => Promise<boolean>;
   setAlwaysOnTop: (enabled: boolean) => Promise<boolean>;

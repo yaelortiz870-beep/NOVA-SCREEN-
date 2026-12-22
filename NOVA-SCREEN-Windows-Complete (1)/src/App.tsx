@@ -15,13 +15,13 @@ import { ProjectExportModal } from './components/ProjectExportModal';
 import { RecorderDeck } from './components/RecorderDeck';
 import { SettingsView } from './components/SettingsView';
 import { VideoEditor } from './components/VideoEditor';
+import { WebcamFloatingOverlay } from './components/WebcamFloatingOverlay';
 import { WebcamStudioModal } from './components/WebcamStudioModal';
 import { getCopy } from './i18n';
-import { compositeWebcamFrame, ensurePersonSegmenter } from './lib/personSegmenter';
+import { compositeWebcamFrame, ensurePersonSegmenter, loadSafeBgImage } from './lib/personSegmenter';
 import {
   captureVideoThumbnail,
   drawWebcamOverlay,
-  generateSampleClip,
   pickSupportedMimeType,
 } from './lib/recorder';
 import {
@@ -100,15 +100,16 @@ export default function App() {
 
   const [recordings, setRecordings] = useState<RecordingItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
-  const [creatingSample, setCreatingSample] = useState(false);
   const [editingItem, setEditingItem] = useState<RecordingItem | null>(null);
   const [playingItem, setPlayingItem] = useState<RecordingItem | null>(null);
+  const [isResultPreview, setIsResultPreview] = useState(false);
 
   const [regionModalOpen, setRegionModalOpen] = useState(false);
   const [webcamStudioOpen, setWebcamStudioOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [desktopPickerOpen, setDesktopPickerOpen] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
+  const [isMinimized, setIsMinimized] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const desktopSourceIdRef = useRef<string | null>(null);
   const isDesktopApp = typeof window !== 'undefined' && Boolean(window.novaDesktop?.isDesktop);
@@ -132,6 +133,10 @@ export default function App() {
   const pausedAccRef = useRef(0);
   const pauseStartRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
+  const webcamConfigRef = useRef(webcamConfig);
+  const webcamStreamRef = useRef<MediaStream | null>(webcamStream);
+  const customWebcamPosRef = useRef<{ nx: number; ny: number } | null>(null);
+  const [compactBarExpanded, setCompactBarExpanded] = useState(false);
 
   const t = getCopy(settings.language);
   const isEs = settings.language === 'es';
@@ -191,9 +196,35 @@ export default function App() {
     };
   }, []);
 
+  // Automatically fit Electron window height between compact recorder deck and expanded views / modals
   useEffect(() => {
+    const needTall = view !== 'recorder' || Boolean(playingItem);
+    window.novaDesktop?.resizeForView?.(needTall ? 'history' : 'recorder').catch(() => {});
+  }, [view, playingItem]);
+
+  // Keep live refs synced so mid-recording webcam toggle, resize, and drag burn straight into the recorded video
+  useEffect(() => {
+    webcamConfigRef.current = webcamConfig;
     persistWebcamConfig(webcamConfig);
   }, [webcamConfig]);
+
+  useEffect(() => {
+    webcamStreamRef.current = webcamStream;
+  }, [webcamStream]);
+
+  // Auto-collapse into compact floating bar when recording starts & auto-restore main panel when stopped
+  const isActivelyRecording = recordingStatus === 'recording' || recordingStatus === 'paused';
+  useEffect(() => {
+    if (isActivelyRecording) {
+      setCompactBarExpanded(false);
+    } else {
+      setCompactBarExpanded(false);
+    }
+    if (window.novaDesktop?.setMiniMode) {
+      const wantMini = isActivelyRecording && settings.showFloatingBar;
+      window.novaDesktop.setMiniMode(wantMini).catch(() => {});
+    }
+  }, [isActivelyRecording, settings.showFloatingBar]);
 
   // Load recording history from IndexedDB
   useEffect(() => {
@@ -439,6 +470,15 @@ export default function App() {
           setEstimatedBytes(bytesRef.current);
         }
       };
+      recorder.onerror = (event) => {
+        const mediaError = (event as Event & { error?: DOMException }).error;
+        stopTracksCleanup();
+        recorderRef.current = null;
+        setRecordingStatus('idle');
+        notify(isEs
+          ? `Error de MediaRecorder: ${mediaError?.message || 'no se pudo completar la grabación.'}`
+          : `MediaRecorder error: ${mediaError?.message || 'recording could not be completed.'}`);
+      };
 
       recorder.onstop = async () => {
         const totalSec = Math.max(
@@ -449,6 +489,12 @@ export default function App() {
           type: picked.mimeType || (recordMode === 'audio' ? 'audio/webm' : 'video/webm'),
         });
         stopTracksCleanup();
+        if (blob.size === 0) {
+          recorderRef.current = null;
+          setRecordingStatus('idle');
+          notify(isEs ? 'La grabación terminó sin datos. No se creó ningún vídeo.' : 'Recording ended without data. No video was created.');
+          return;
+        }
 
         const thumb = recordMode === 'audio' ? '' : await captureVideoThumbnail(blob);
         const stamp = new Intl.DateTimeFormat(isEs ? 'es-ES' : 'en-US', {
@@ -460,6 +506,7 @@ export default function App() {
 
         const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
         let diskPath: string | undefined;
+        let diskSaveError = '';
         if (window.novaDesktop) {
           try {
             const arrBuf = await blob.arrayBuffer();
@@ -467,10 +514,11 @@ export default function App() {
               buffer: arrBuf,
               filename: safeFileName(`${titlePrefix}_${Date.now()}`, ext),
               folder: settings.saveFolder,
+              format: settings.format,
             });
             diskPath = saved.fullPath;
-          } catch {
-            // still keep IndexedDB copy
+          } catch (saveErr) {
+            diskSaveError = saveErr instanceof Error ? saveErr.message : String(saveErr || 'Error desconocido');
           }
         }
 
@@ -496,15 +544,17 @@ export default function App() {
         const { blob: _b, ...meta } = item;
         setRecordings((prev) => [meta, ...prev]);
         setRecordingStatus('idle');
-        notify(
-          diskPath
-            ? isEs
-              ? `Guardado automáticamente en ${diskPath}`
-              : `Saved automatically to ${diskPath}`
-            : isEs
-            ? `Grabación guardada en Grabaciones (${picked.formatLabel}).`
-            : `Recording saved to Recordings (${picked.formatLabel}).`
-        );
+        setPlayingItem(meta);
+        setIsResultPreview(true);
+        if (diskPath) {
+          notify(isEs ? `Vídeo guardado en ${diskPath}` : `Video saved to ${diskPath}`);
+        } else if (window.novaDesktop) {
+          notify(isEs
+            ? `El vídeo quedó en el historial interno, pero NO se pudo guardar en la carpeta de Windows. ${diskSaveError}`
+            : `Video remains in app history, but could NOT be saved to the Windows folder. ${diskSaveError}`);
+        } else {
+          notify(isEs ? `Grabación guardada en el historial (${picked.formatLabel}).` : `Recording saved to app history (${picked.formatLabel}).`);
+        }
       };
 
       recorder.start(500);
@@ -524,107 +574,6 @@ export default function App() {
     [isEs, notify, recordMode, settings, stopRecording, stopTracksCleanup]
   );
 
-  // Built-in Canvas + Audio Demo Recording (guaranteed working everywhere!)
-  const startDemoRecording = useCallback(async () => {
-    if (recordingStatus !== 'idle') return;
-    const width = 1280;
-    const height = 720;
-    const fps = settings.fps === 60 ? 60 : 30;
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d')!;
-    const canvasStream = canvas.captureStream(fps);
-    demoStopFlagRef.current = false;
-
-    const audioCtx = new AudioContext();
-    audioCtxRef.current = audioCtx;
-    const dest = audioCtx.createMediaStreamDestination();
-    const sysGain = audioCtx.createGain();
-    sysGain.gain.value = systemSoundEnabled ? (systemVolume / 100) * 0.08 : 0;
-    sysGainRef.current = sysGain;
-    const osc = audioCtx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.value = 261.63;
-    osc.connect(sysGain);
-    sysGain.connect(dest);
-    osc.start();
-    dest.stream.getAudioTracks().forEach((tr) => canvasStream.addTrack(tr));
-
-    // Attach live webcam preview onto canvas if enabled
-    let camVideo: HTMLVideoElement | null = null;
-    let bgImg: HTMLImageElement | null = null;
-    if (webcamStream && webcamConfig.enabled && webcamConfig.includeInRecording) {
-      camVideo = document.createElement('video');
-      camVideo.srcObject = webcamStream;
-      camVideo.muted = true;
-      await camVideo.play().catch(() => {});
-      if (webcamConfig.bgImageUrl) {
-        bgImg = new Image();
-        bgImg.src = webcamConfig.bgImageUrl;
-      }
-    }
-
-    const startMs = performance.now();
-    const draw = () => {
-      if (demoStopFlagRef.current) {
-        osc.stop();
-        return;
-      }
-      const elapsed = (performance.now() - startMs) / 1000;
-      const g = ctx.createLinearGradient(0, 0, width, height);
-      g.addColorStop(0, '#06090C');
-      g.addColorStop(1, '#091B18');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, width, height);
-
-      // Moving neon green / turquoise halo
-      const cx = width * 0.5 + Math.cos(elapsed * 1.1) * 260;
-      const cy = height * 0.5 + Math.sin(elapsed * 0.9) * 110;
-      const rad = ctx.createRadialGradient(cx, cy, 10, cx, cy, 240);
-      rad.addColorStop(0, 'rgba(34,255,136,0.24)');
-      rad.addColorStop(1, 'rgba(0,212,200,0)');
-      ctx.fillStyle = rad;
-      ctx.fillRect(0, 0, width, height);
-
-      ctx.fillStyle = '#FFFFFF';
-      ctx.font = '700 44px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('NOVA SCREEN', 72, 120);
-      ctx.fillStyle = '#8FA1B2';
-      ctx.font = '500 22px "JetBrains Mono", monospace';
-      ctx.fillText(
-        `${isEs ? 'Grabación en vivo' : 'Live capture'} · ${width}×${height} · ${fps} FPS · ${elapsed.toFixed(1)}s`,
-        72,
-        164
-      );
-
-      for (let i = 0; i < 32; i++) {
-        const h = Math.abs(Math.sin(elapsed * 4.5 + i * 0.35)) * 120 + 20;
-        ctx.fillStyle = i % 2 === 0 ? '#22FF88' : '#00D4C8';
-        ctx.beginPath();
-        ctx.roundRect(72 + i * 28, height - 120 - h, 14, h, 4);
-        ctx.fill();
-      }
-
-      if (camVideo) {
-        drawWebcamOverlay(ctx, camVideo, width, height, webcamConfig, bgImg);
-      }
-
-      compositeRafRef.current = requestAnimationFrame(draw);
-    };
-    draw();
-
-    await beginRecordingSession(canvasStream, width, height, fps, true, 'Demo');
-  }, [
-    beginRecordingSession,
-    isEs,
-    recordingStatus,
-    settings.fps,
-    systemSoundEnabled,
-    systemVolume,
-    webcamConfig,
-    webcamStream,
-  ]);
 
   // Real Screen / Webcam / Audio Recording (acquires stream IMMEDIATELY inside user gesture!)
   const runRealCapture = useCallback(async (overrideSourceId?: string) => {
@@ -766,9 +715,9 @@ export default function App() {
           });
         }
 
-        // Composite onto canvas when custom region OR webcam overlay is active
-        const needComposite =
-          areaMode === 'custom' || (webcamConfig.enabled && webcamConfig.includeInRecording && webcamStream);
+        // Always composite onto canvas when custom region OR webcam recording integration is enabled
+        // so turning webcam ON/OFF, resizing (P/M/G), or moving it mid-recording updates the final video!
+        const needComposite = areaMode === 'custom' || webcamConfigRef.current.includeInRecording;
 
         if (needComposite && vTrack) {
           const vSettings = vTrack.getSettings();
@@ -788,27 +737,12 @@ export default function App() {
           await srcVid.play().catch(() => {});
 
           let camVid: HTMLVideoElement | null = null;
+          let attachedCamStream: MediaStream | null = null;
           let bgImg: HTMLImageElement | null = null;
+          let lastBgUrl = '';
           let camScratch: HTMLCanvasElement | null = null;
           let liveSegmenter: Awaited<ReturnType<typeof ensurePersonSegmenter>> = null;
-          if (webcamConfig.enabled && webcamConfig.includeInRecording && webcamStream) {
-            camVid = document.createElement('video');
-            camVid.srcObject = webcamStream;
-            camVid.muted = true;
-            await camVid.play().catch(() => {});
-            if (webcamConfig.bgImageUrl) {
-              bgImg = new Image();
-              bgImg.src = webcamConfig.bgImageUrl;
-            }
-            if (webcamConfig.bgMode !== 'none') {
-              camScratch = document.createElement('canvas');
-              camScratch.width = 320;
-              camScratch.height = 240;
-              if (webcamConfig.segmentationMethod === 'silhouette') {
-                liveSegmenter = await ensurePersonSegmenter();
-              }
-            }
-          }
+          let segmenterLoading = false;
 
           demoStopFlagRef.current = false;
           const loop = (ts: number) => {
@@ -820,11 +754,74 @@ export default function App() {
             } else {
               ctx.drawImage(srcVid, 0, 0, outW, outH);
             }
-            if (camVid) {
-              if (camScratch) {
-                compositeWebcamFrame(camScratch, camVid, webcamConfig, bgImg, liveSegmenter, ts);
+
+            const curCfg = webcamConfigRef.current;
+            const curCamStream = webcamStreamRef.current;
+            if (curCfg.enabled && curCfg.includeInRecording && curCamStream) {
+              if (!camVid) {
+                camVid = document.createElement('video');
+                camVid.muted = true;
+                camVid.playsInline = true;
               }
-              drawWebcamOverlay(ctx, camVid, outW, outH, webcamConfig, bgImg, camScratch);
+              if (attachedCamStream !== curCamStream) {
+                attachedCamStream = curCamStream;
+                camVid.srcObject = curCamStream;
+                camVid.play().catch(() => {});
+              }
+              if (!curCfg.bgImageUrl) {
+                bgImg = null;
+                lastBgUrl = '';
+              } else if (curCfg.bgImageUrl !== lastBgUrl) {
+                lastBgUrl = curCfg.bgImageUrl;
+                bgImg = loadSafeBgImage(curCfg.bgImageUrl);
+              }
+              if (curCfg.bgMode !== 'none') {
+                if (!camScratch) {
+                  camScratch = document.createElement('canvas');
+                }
+                const cw = 320;
+                const ch =
+                  camVid.videoWidth > 0 && camVid.videoHeight > 0
+                    ? Math.max(180, Math.round((camVid.videoHeight / camVid.videoWidth) * cw))
+                    : 240;
+                if (camScratch.width !== cw || camScratch.height !== ch) {
+                  camScratch.width = cw;
+                  camScratch.height = ch;
+                }
+                if (curCfg.segmentationMethod === 'silhouette' && !liveSegmenter && !segmenterLoading) {
+                  segmenterLoading = true;
+                  ensurePersonSegmenter()
+                    .then((seg) => {
+                      liveSegmenter = seg;
+                      if (!seg) segmenterLoading = false;
+                    })
+                    .catch(() => {
+                      segmenterLoading = false;
+                    });
+                }
+                compositeWebcamFrame(camScratch, camVid, curCfg, bgImg, liveSegmenter, ts);
+                drawWebcamOverlay(
+                  ctx,
+                  camVid,
+                  outW,
+                  outH,
+                  curCfg,
+                  bgImg,
+                  camScratch,
+                  customWebcamPosRef.current
+                );
+              } else {
+                drawWebcamOverlay(
+                  ctx,
+                  camVid,
+                  outW,
+                  outH,
+                  curCfg,
+                  bgImg,
+                  null,
+                  customWebcamPosRef.current
+                );
+              }
             }
             compositeRafRef.current = requestAnimationFrame(loop);
           };
@@ -847,6 +844,7 @@ export default function App() {
       outVideoStream?.getVideoTracks().forEach((tr) => finalStream.addTrack(tr));
 
       let micTracks: MediaStreamTrack[] = [];
+      let micCaptureError = '';
       if (micEnabled && navigator.mediaDevices?.getUserMedia) {
         try {
           const mStream = await navigator.mediaDevices.getUserMedia({
@@ -857,9 +855,19 @@ export default function App() {
           });
           micStreamRef.current = mStream;
           micTracks = mStream.getAudioTracks();
-        } catch {
-          // continue without mic if unavailable
+          if (micTracks.length === 0) micCaptureError = isEs ? 'Windows no entregó una pista de micrófono.' : 'Windows did not provide a microphone track.';
+        } catch (micErr) {
+          micCaptureError = micErr instanceof Error ? micErr.message : (isEs ? 'No se pudo acceder al micrófono.' : 'Could not access the microphone.');
         }
+      }
+
+      if (recordMode === 'video' && systemSoundEnabled && screenAudioTracks.length === 0) {
+        notify(isEs
+          ? 'Aviso: no se recibió audio del sistema. El vídeo continuará sin ese audio.'
+          : 'Warning: system audio was not received. Video will continue without system audio.');
+      }
+      if (micCaptureError) {
+        notify(isEs ? `Aviso del micrófono: ${micCaptureError}` : `Microphone warning: ${micCaptureError}`);
       }
 
       const hasAudio = screenAudioTracks.length > 0 || micTracks.length > 0;
@@ -994,51 +1002,104 @@ export default function App() {
     runRealCapture();
   }, [captureEnabled, recordMode, recordingStatus, runRealCapture]);
 
-  const handleTakeScreenshot = useCallback(() => {
-    const canvas = document.createElement('canvas');
-    const sourceStream = displayStreamRef.current || webcamStream;
-
-    if (sourceStream) {
-      const video = document.createElement('video');
-      video.srcObject = sourceStream;
-      video.muted = true;
-      video.play().then(() => {
-        canvas.width = video.videoWidth || 1280;
-        canvas.height = video.videoHeight || 720;
-        const ctx = canvas.getContext('2d');
-        ctx?.drawImage(video, 0, 0, canvas.width, canvas.height);
-        canvas.toBlob((blob) => {
-          if (blob) {
-            triggerDownload(blob, `NOVA_SCREEN_captura_${Date.now()}.png`);
-            notify(isEs ? 'Captura PNG guardada.' : 'PNG snapshot saved.');
-          }
-        }, 'image/png');
-      }).catch(() => {});
-      return;
-    }
-
-    // Fallback instant PNG snapshot of branded card when no stream is active
-    canvas.width = 1280;
-    canvas.height = 720;
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#06090C';
-    ctx.fillRect(0, 0, 1280, 720);
-    ctx.strokeStyle = '#22FF88';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(48, 48, 1184, 624);
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '700 42px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText('NOVA SCREEN', 96, 140);
-    ctx.fillStyle = '#8FA1B2';
-    ctx.font = '500 22px "JetBrains Mono", monospace';
-    ctx.fillText(`${new Date().toLocaleString()} · ${region.width}×${region.height}`, 96, 190);
-    canvas.toBlob((blob) => {
-      if (blob) {
-        triggerDownload(blob, `NOVA_SCREEN_captura_${Date.now()}.png`);
-        notify(isEs ? 'Captura PNG descargada.' : 'PNG snapshot downloaded.');
+  const handleTakeScreenshot = useCallback(async () => {
+    const filename = `NOVA_SCREEN_captura_${Date.now()}.png`;
+    const savePngCanvas = async (canvas: HTMLCanvasElement) => {
+      if (window.novaDesktop?.saveScreenshot) {
+        const dataUrl = canvas.toDataURL('image/png');
+        const saved = await window.novaDesktop.saveScreenshot({
+          dataUrl,
+          filename,
+          folder: settings.saveFolder,
+        });
+        notify(
+          isEs ? `Captura guardada en ${saved.fullPath}` : `Screenshot saved to ${saved.fullPath}`
+        );
+        return;
       }
-    }, 'image/png');
-  }, [isEs, notify, region.height, region.width, webcamStream]);
+      canvas.toBlob((blob) => {
+        if (blob) {
+          triggerDownload(blob, filename);
+          notify(isEs ? 'Captura PNG guardada.' : 'PNG snapshot saved.');
+        }
+      }, 'image/png');
+    };
+
+    const drawVideoFrameAndSave = async (stream: MediaStream, stopAfter: boolean) => {
+      const video = document.createElement('video');
+      video.srcObject = stream;
+      video.muted = true;
+      await video.play();
+      // Wait one paint frame so videoWidth/videoHeight are populated reliably
+      await new Promise((r) => window.setTimeout(r, 120));
+      const srcW = video.videoWidth || 1280;
+      const srcH = video.videoHeight || 720;
+      const canvas = document.createElement('canvas');
+      if (areaMode === 'custom') {
+        const w = Math.min(srcW, region.width);
+        const h = Math.min(srcH, region.height);
+        const sx = Math.min(region.x, Math.max(0, srcW - w));
+        const sy = Math.min(region.y, Math.max(0, srcH - h));
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d')?.drawImage(video, sx, sy, w, h, 0, 0, w, h);
+      } else {
+        canvas.width = srcW;
+        canvas.height = srcH;
+        canvas.getContext('2d')?.drawImage(video, 0, 0, srcW, srcH);
+      }
+      await savePngCanvas(canvas);
+      if (stopAfter) {
+        stream.getTracks().forEach((tr) => tr.stop());
+      }
+    };
+
+    try {
+      // 1) If already capturing screen or webcam, snapshot the live frame immediately
+      if (displayStreamRef.current) {
+        await drawVideoFrameAndSave(displayStreamRef.current, false);
+        return;
+      }
+      if (recordMode === 'webcam' && webcamStream) {
+        await drawVideoFrameAndSave(webcamStream, false);
+        return;
+      }
+
+      // 2) Otherwise capture a real single still screen frame (never starts a video recording)
+      if (navigator.mediaDevices?.getDisplayMedia) {
+        const tempStream = await navigator.mediaDevices.getDisplayMedia({
+          video: {
+            displaySurface:
+              selectedDisplay === 'window'
+                ? 'window'
+                : selectedDisplay === 'tab'
+                ? 'browser'
+                : 'monitor',
+          } as MediaTrackConstraints,
+          audio: false,
+        });
+        await drawVideoFrameAndSave(tempStream, true);
+        return;
+      }
+
+      notify(
+        isEs
+          ? 'No se pudo acceder a la pantalla para tomar la captura.'
+          : 'Unable to access screen for screenshot.'
+      );
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'AbortError') {
+        notify(
+          isEs
+            ? 'Captura de imagen cancelada o bloqueada por permisos.'
+            : 'Screenshot cancelled or blocked by permissions.'
+        );
+      } else {
+        notify(isEs ? 'Error al capturar la pantalla.' : 'Failed to capture screenshot.');
+      }
+    }
+  }, [areaMode, isEs, notify, recordMode, region.height, region.width, region.x, region.y, selectedDisplay, settings.saveFolder, webcamStream]);
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -1087,24 +1148,6 @@ export default function App() {
     };
   });
 
-  const handleCreateSample = async () => {
-    if (creatingSample) return;
-    setCreatingSample(true);
-    try {
-      const sample = await generateSampleClip(
-        settings.saveFolder,
-        settings.format,
-        6,
-        isEs ? 'Tutorial NOVA SCREEN' : 'NOVA SCREEN Sample'
-      );
-      await saveRecording(sample);
-      const { blob: _b, ...meta } = sample;
-      setRecordings((prev) => [meta, ...prev]);
-      notify(isEs ? 'Clip de prueba listo en el historial.' : 'Sample clip saved to history.');
-    } finally {
-      setCreatingSample(false);
-    }
-  };
 
   const handleDownloadRecording = async (item: RecordingItem) => {
     if (window.novaDesktop) {
@@ -1150,177 +1193,215 @@ export default function App() {
     { id: 'settings', label: t.nav.settings },
   ];
 
-  return (
-    <div className="min-h-screen bg-[var(--nova-bg)] text-[var(--nova-text)] transition-colors duration-200">
-      {/* Integrated Desktop Title Bar & Main Menu */}
-      <header className="desktop-drag sticky top-0 z-30 border-b border-[var(--nova-border)] bg-[var(--nova-surface)]/95 backdrop-blur-md">
-        <div
-          className={`mx-auto flex items-center justify-between gap-6 ${
-            isDesktopApp ? 'h-12 px-4' : 'h-16 max-w-6xl px-4 sm:px-6'
-          }`}
+  const handleMinimizeWindow = () => {
+    if (window.novaDesktop) {
+      window.novaDesktop.minimizeWindow().catch(() => {});
+      return;
+    }
+    setIsMinimized(true);
+  };
+
+  const handleToggleMaximizeWindow = () => {
+    if (window.novaDesktop) {
+      window.novaDesktop.toggleMaximizeWindow().catch(() => {});
+      return;
+    }
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+      setIsMaximized(true);
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+      setIsMaximized(false);
+    }
+  };
+
+  const handleCloseWindow = () => {
+    if (window.novaDesktop) {
+      window.novaDesktop.closeWindow().catch(() => {});
+      return;
+    }
+    if (recordingStatus === 'recording' || recordingStatus === 'paused') {
+      stopRecording();
+    }
+    setIsMinimized(true);
+    notify(isEs ? 'Ventana minimizada en la vista previa web.' : 'Window minimized in web preview.');
+  };
+
+  if (isMinimized && !isDesktopApp) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--nova-bg)] p-4 text-[var(--nova-text)]">
+        <button
+          type="button"
+          onClick={() => setIsMinimized(false)}
+          className="flex cursor-pointer items-center gap-3 rounded-2xl border border-[var(--nova-border-strong)] bg-[var(--nova-surface)] px-5 py-3 shadow-2xl transition-colors hover:border-[var(--nova-accent)]"
         >
-          {/* Zone 1: Brand mark + single-line wordmark */}
-          <button
-            type="button"
-            onClick={() => setView('recorder')}
-            className="desktop-no-drag flex cursor-pointer items-center gap-2.5 whitespace-nowrap shrink-0"
-          >
-            <NovaLogo size={isDesktopApp ? 24 : 30} />
-            <span className="text-sm font-bold tracking-tight text-[var(--nova-text)] sm:text-base">
-              NOVA SCREEN
-            </span>
-          </button>
+          <NovaLogo size={26} />
+          <span className="text-sm font-bold tracking-tight">NOVA SCREEN</span>
+          <span className="rounded-md bg-[var(--nova-accent)]/15 px-2 py-0.5 text-[11px] font-semibold text-[var(--nova-accent)]">
+            {isEs ? 'Restaurar' : 'Restore'}
+          </span>
+        </button>
+      </div>
+    );
+  }
 
-          {/* Zone 2: Integrated main menu (Inicio · Grabaciones · Editor · Configuración) */}
-          <nav className="desktop-no-drag hidden items-center gap-6 md:flex">
-            {navItems.map((nav) => (
-              <button
-                key={nav.id}
-                type="button"
-                onClick={() => setView(nav.id)}
-                className={`cursor-pointer border-b-2 py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  view === nav.id
-                    ? 'border-[var(--nova-accent)] text-[var(--nova-text)]'
-                    : 'border-transparent text-[var(--nova-text-muted)] hover:text-[var(--nova-text)]'
-                }`}
-              >
-                {nav.label}
-              </button>
-            ))}
-          </nav>
+  return (
+    <div
+      className={`min-h-screen bg-[var(--nova-bg)] text-[var(--nova-text)] transition-colors duration-200 ${
+        view === 'recorder'
+          ? isDesktopApp
+            ? 'flex items-center justify-center p-0'
+            : 'flex items-center justify-center px-3 py-4 sm:px-6'
+          : ''
+      }`}
+    >
+      {/* Show slim top header ONLY inside Editor / Grabaciones / Configuración views */}
+      {view !== 'recorder' && (
+        <header className="desktop-drag sticky top-0 z-30 border-b border-[var(--nova-border)] bg-[var(--nova-surface)]/95 backdrop-blur-md">
+          <div className="mx-auto flex h-12 max-w-6xl items-center justify-between gap-4 px-4">
+            <button
+              type="button"
+              onClick={() => setView('recorder')}
+              className="desktop-no-drag flex cursor-pointer items-center gap-2 whitespace-nowrap shrink-0"
+            >
+              <NovaLogo size={24} />
+              <span className="text-sm font-bold tracking-tight text-[var(--nova-text)]">
+                NOVA SCREEN
+              </span>
+            </button>
 
-          {/* Zone 3: Native Windows controls inside EXE, or Windows Installer download on web */}
-          {isDesktopApp ? (
-            <div className="desktop-no-drag flex items-center shrink-0">
-              <button
-                type="button"
-                onClick={() => window.novaDesktop?.minimizeWindow()}
-                title={isEs ? 'Minimizar' : 'Minimize'}
-                aria-label={isEs ? 'Minimizar' : 'Minimize'}
-                className="flex h-9 w-10 cursor-pointer items-center justify-center text-[var(--nova-text-muted)] transition-colors hover:bg-[var(--nova-panel)] hover:text-[var(--nova-text)]"
-              >
-                <Minus className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => window.novaDesktop?.toggleMaximizeWindow()}
-                title={isMaximized ? (isEs ? 'Restaurar' : 'Restore') : isEs ? 'Maximizar' : 'Maximize'}
-                aria-label={isMaximized ? 'Restore' : 'Maximize'}
-                className="flex h-9 w-10 cursor-pointer items-center justify-center text-[var(--nova-text-muted)] transition-colors hover:bg-[var(--nova-panel)] hover:text-[var(--nova-text)]"
-              >
-                {isMaximized ? <Copy className="h-3.5 w-3.5" /> : <Square className="h-3.5 w-3.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => window.novaDesktop?.closeWindow()}
-                title={isEs ? 'Cerrar' : 'Close'}
-                aria-label={isEs ? 'Cerrar' : 'Close'}
-                className="flex h-9 w-10 cursor-pointer items-center justify-center text-[var(--nova-text-muted)] transition-colors hover:bg-red-500 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
+            <nav className="desktop-no-drag flex items-center gap-1 rounded-lg border border-[var(--nova-border-strong)] bg-[var(--nova-panel)]/85 p-0.5">
+              {navItems.map((nav) => (
+                <button
+                  key={nav.id}
+                  type="button"
+                  onClick={() => setView(nav.id)}
+                  className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    view === nav.id
+                      ? 'bg-[var(--nova-accent)]/15 text-[var(--nova-accent)] ring-1 ring-inset ring-[var(--nova-accent)]/40'
+                      : 'text-[var(--nova-text-muted)] hover:bg-[var(--nova-surface)] hover:text-[var(--nova-text)]'
+                  }`}
+                >
+                  {nav.label}
+                </button>
+              ))}
+            </nav>
+
+            <div className="desktop-no-drag flex items-center gap-2 shrink-0">
+              {!isDesktopApp && (
+                <button
+                  type="button"
+                  onClick={() => setExportModalOpen(true)}
+                  className="hidden cursor-pointer rounded-lg border border-[var(--nova-border-strong)] bg-[var(--nova-panel)] px-3 py-1.5 text-xs font-semibold text-[var(--nova-text)] transition-colors hover:border-[var(--nova-accent)] whitespace-nowrap sm:inline-flex"
+                >
+                  {t.nav.project}
+                </button>
+              )}
+              <div className="flex items-center overflow-hidden rounded-lg border border-[var(--nova-border)] bg-[var(--nova-panel)]/70">
+                <button
+                  type="button"
+                  onClick={handleMinimizeWindow}
+                  title={isEs ? 'Minimizar' : 'Minimize'}
+                  aria-label={isEs ? 'Minimizar' : 'Minimize'}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center text-[var(--nova-text-muted)] transition-colors hover:bg-[var(--nova-surface)] hover:text-[var(--nova-text)]"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleToggleMaximizeWindow}
+                  title={isMaximized ? (isEs ? 'Restaurar' : 'Restore') : isEs ? 'Maximizar' : 'Maximize'}
+                  aria-label={isMaximized ? (isEs ? 'Restaurar' : 'Restore') : isEs ? 'Maximizar' : 'Maximize'}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center text-[var(--nova-text-muted)] transition-colors hover:bg-[var(--nova-surface)] hover:text-[var(--nova-text)]"
+                >
+                  {isMaximized ? <Copy className="h-3 w-3" /> : <Square className="h-3 w-3" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCloseWindow}
+                  title={isEs ? 'Cerrar' : 'Close'}
+                  aria-label={isEs ? 'Cerrar' : 'Close'}
+                  className="flex h-8 w-8 cursor-pointer items-center justify-center text-[var(--nova-text-muted)] transition-colors hover:bg-red-500 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setExportModalOpen(true)}
-              className="desktop-no-drag cursor-pointer rounded-lg border border-[var(--nova-border-strong)] bg-[var(--nova-panel)] px-4 py-2 text-xs font-semibold text-[var(--nova-text)] transition-colors hover:border-[var(--nova-accent)] whitespace-nowrap shrink-0"
-            >
-              {t.nav.project}
-            </button>
-          )}
-        </div>
+          </div>
+        </header>
+      )}
 
-        {/* Mobile single-line nav strip */}
-        <nav className="flex items-center gap-4 overflow-x-auto border-t border-[var(--nova-border)] px-4 py-2 md:hidden">
-          {navItems.map((nav) => (
-            <button
-              key={nav.id}
-              type="button"
-              onClick={() => setView(nav.id)}
-              className={`cursor-pointer text-xs font-medium whitespace-nowrap shrink-0 ${
-                view === nav.id ? 'text-[var(--nova-accent)]' : 'text-[var(--nova-text-muted)]'
-              }`}
-            >
-              {nav.label}
-            </button>
-          ))}
-        </nav>
-      </header>
-
-      {/* Main Content Container */}
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 pb-24 sm:px-6 sm:py-8">
+      {/* Main Content Container (auto-collapses into compact floating bar while recording) */}
+      <main
+        className={
+          isActivelyRecording && settings.showFloatingBar && !compactBarExpanded
+            ? 'hidden'
+            : view === 'recorder'
+            ? isDesktopApp
+              ? 'w-full'
+              : 'w-full max-w-[1140px]'
+            : 'mx-auto max-w-6xl space-y-6 px-4 py-6 pb-20 sm:px-6'
+        }
+      >
         {view === 'recorder' && (
-          <>
-            <RecorderDeck
-              settings={settings}
-              recordMode={recordMode}
-              onChangeRecordMode={setRecordMode}
-              captureEnabled={captureEnabled}
-              onToggleCapture={setCaptureEnabled}
-              areaMode={areaMode}
-              onChangeAreaMode={setAreaMode}
-              selectedDisplay={selectedDisplay}
-              onChangeDisplay={setSelectedDisplay}
-              region={region}
-              onChangeRegion={setRegion}
-              aspectLocked={aspectLocked}
-              onToggleAspectLock={() => setAspectLocked((v) => !v)}
-              onOpenRegionModal={() => setRegionModalOpen(true)}
-              webcamConfig={webcamConfig}
-              onToggleWebcam={handleToggleWebcam}
-              onChangeWebcamDevice={async (id) => {
-                setWebcamConfig((prev) => ({ ...prev, deviceId: id }));
-                if (webcamConfig.enabled) await startWebcamStream(id);
-              }}
-              onOpenWebcamStudio={() => setWebcamStudioOpen(true)}
-              webcamStream={webcamStream}
-              cameras={cameras}
-              mics={mics}
-              systemSoundEnabled={systemSoundEnabled}
-              onToggleSystemSound={setSystemSoundEnabled}
-              systemVolume={systemVolume}
-              onChangeSystemVolume={setSystemVolume}
-              micEnabled={micEnabled}
-              onToggleMic={setMicEnabled}
-              micDeviceId={micDeviceId}
-              onChangeMicDevice={setMicDeviceId}
-              micVolume={micVolume}
-              onChangeMicVolume={setMicVolume}
-              micLevel={micLevel}
-              recordingStatus={recordingStatus}
-              countdown={countdown}
-              elapsedSeconds={elapsedSeconds}
-              onStartRecording={handleStartClick}
-              onStartDemoRecording={startDemoRecording}
-              onPauseResume={pauseResume}
-              onStopRecording={stopRecording}
-              onTakeScreenshot={handleTakeScreenshot}
-              onToggleFloatingPreview={() => setFloatingPreviewOpen((v) => !v)}
-              onOpenSettings={() => setView('settings')}
-              onOpenHistory={() => {
-                document.getElementById('recording-history')?.scrollIntoView({ behavior: 'smooth' });
-              }}
-              onCycleMaxDuration={handleCycleMaxDuration}
-              onToggleExcludeWindow={() =>
-                setSettings((s) => ({ ...s, excludeRecorderWindow: !s.excludeRecorderWindow }))
-              }
-              historyCount={recordings.length}
-            />
-
-            <HistoryPanel
-              items={recordings}
-              loading={historyLoading}
-              lang={settings.language}
-              compact
-              onPlay={setPlayingItem}
-              onEdit={handleEditRecording}
-              onDownload={handleDownloadRecording}
-              onDelete={handleDeleteRecording}
-              onCreateSample={handleCreateSample}
-              creatingSample={creatingSample}
-            />
-          </>
+          <RecorderDeck
+            settings={settings}
+            activeView={view}
+            onNavigate={setView}
+            recordMode={recordMode}
+            onChangeRecordMode={setRecordMode}
+            captureEnabled={captureEnabled}
+            onToggleCapture={setCaptureEnabled}
+            areaMode={areaMode}
+            onChangeAreaMode={setAreaMode}
+            selectedDisplay={selectedDisplay}
+            onChangeDisplay={setSelectedDisplay}
+            region={region}
+            onChangeRegion={setRegion}
+            aspectLocked={aspectLocked}
+            onToggleAspectLock={() => setAspectLocked((v) => !v)}
+            onOpenRegionModal={() => setRegionModalOpen(true)}
+            webcamConfig={webcamConfig}
+            onToggleWebcam={handleToggleWebcam}
+            onChangeWebcamDevice={async (id) => {
+              setWebcamConfig((prev) => ({ ...prev, deviceId: id }));
+              if (webcamConfig.enabled) await startWebcamStream(id);
+            }}
+            onOpenWebcamStudio={() => setWebcamStudioOpen(true)}
+            webcamStream={webcamStream}
+            cameras={cameras}
+            mics={mics}
+            systemSoundEnabled={systemSoundEnabled}
+            onToggleSystemSound={setSystemSoundEnabled}
+            systemVolume={systemVolume}
+            onChangeSystemVolume={setSystemVolume}
+            micEnabled={micEnabled}
+            onToggleMic={setMicEnabled}
+            micDeviceId={micDeviceId}
+            onChangeMicDevice={setMicDeviceId}
+            micVolume={micVolume}
+            onChangeMicVolume={setMicVolume}
+            micLevel={micLevel}
+            recordingStatus={recordingStatus}
+            countdown={countdown}
+            elapsedSeconds={elapsedSeconds}
+            onStartRecording={handleStartClick}
+            onPauseResume={pauseResume}
+            onStopRecording={stopRecording}
+            onTakeScreenshot={handleTakeScreenshot}
+            onToggleFloatingPreview={() => setFloatingPreviewOpen((v) => !v)}
+            onOpenSettings={() => setView('settings')}
+            onOpenHistory={() => setView('history')}
+            onCycleMaxDuration={handleCycleMaxDuration}
+            onToggleExcludeWindow={() =>
+              setSettings((s) => ({ ...s, excludeRecorderWindow: !s.excludeRecorderWindow }))
+            }
+            historyCount={recordings.length}
+            isMaximized={isMaximized}
+            onMinimizeWindow={handleMinimizeWindow}
+            onToggleMaximizeWindow={handleToggleMaximizeWindow}
+            onCloseWindow={handleCloseWindow}
+          />
         )}
 
         {view === 'editor' && (
@@ -1328,8 +1409,6 @@ export default function App() {
             recording={editingItem || recordings[0] || null}
             settings={settings}
             onGoToHistory={() => setView('history')}
-            onCreateSample={handleCreateSample}
-            creatingSample={creatingSample}
             onSavedCopy={(copy) => setRecordings((prev) => [copy, ...prev])}
             onNotify={notify}
           />
@@ -1340,12 +1419,13 @@ export default function App() {
             items={recordings}
             loading={historyLoading}
             lang={settings.language}
-            onPlay={setPlayingItem}
+            onPlay={(item) => {
+              setIsResultPreview(false);
+              setPlayingItem(item);
+            }}
             onEdit={handleEditRecording}
             onDownload={handleDownloadRecording}
             onDelete={handleDeleteRecording}
-            onCreateSample={handleCreateSample}
-            creatingSample={creatingSample}
           />
         )}
 
@@ -1364,30 +1444,87 @@ export default function App() {
         )}
       </main>
 
-      {/* Compact Draggable Floating Recording Bar */}
-      <FloatingBar
-        visible={showFloating}
-        onClosePreview={() => setFloatingPreviewOpen(false)}
-        lang={settings.language}
-        status={recordingStatus}
-        elapsedSeconds={elapsedSeconds}
-        estimatedBytes={estimatedBytes}
-        webcamEnabled={webcamConfig.enabled}
-        onToggleWebcam={() => handleToggleWebcam(!webcamConfig.enabled)}
-        systemSoundEnabled={systemSoundEnabled}
-        onToggleSystemSound={() => setSystemSoundEnabled((v) => !v)}
-        micEnabled={micEnabled}
-        onToggleMic={() => setMicEnabled((v) => !v)}
-        excludeWindow={settings.excludeRecorderWindow}
-        onToggleExcludeWindow={() =>
-          setSettings((s) => ({ ...s, excludeRecorderWindow: !s.excludeRecorderWindow }))
-        }
-        onPauseResume={pauseResume}
-        onStop={stopRecording}
-        onStart={handleStartClick}
-        onScreenshot={handleTakeScreenshot}
-        onOpenSettings={() => setView('settings')}
-      />
+      {/* Electron Desktop Mini Window: show ONLY the sleek compact bar while recording */}
+      {isDesktopApp && isActivelyRecording && settings.showFloatingBar && !compactBarExpanded ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#06090C] p-1.5">
+          <FloatingBar
+            visible
+            embedded
+            lang={settings.language}
+            status={recordingStatus}
+            elapsedSeconds={elapsedSeconds}
+            estimatedBytes={estimatedBytes}
+            webcamEnabled={webcamConfig.enabled}
+            webcamSize={webcamConfig.size}
+            onChangeWebcamSize={(size) => setWebcamConfig((prev) => ({ ...prev, size }))}
+            onToggleWebcam={() => handleToggleWebcam(!webcamConfig.enabled)}
+            systemSoundEnabled={systemSoundEnabled}
+            onToggleSystemSound={() => setSystemSoundEnabled((v) => !v)}
+            micEnabled={micEnabled}
+            onToggleMic={() => setMicEnabled((v) => !v)}
+            excludeWindow={settings.excludeRecorderWindow}
+            onToggleExcludeWindow={() =>
+              setSettings((s) => ({ ...s, excludeRecorderWindow: !s.excludeRecorderWindow }))
+            }
+            onPauseResume={pauseResume}
+            onStop={stopRecording}
+            onStart={handleStartClick}
+            onScreenshot={handleTakeScreenshot}
+            onOpenSettings={() => {
+              setCompactBarExpanded(true);
+              window.novaDesktop?.setMiniMode(false).catch(() => {});
+              setView('settings');
+            }}
+            onExpandMain={() => {
+              setCompactBarExpanded(true);
+              window.novaDesktop?.setMiniMode(false).catch(() => {});
+            }}
+          />
+        </div>
+      ) : (
+        <>
+          {/* Compact Draggable Floating Recording Bar (auto-appears on REC in browser preview!) */}
+          <FloatingBar
+            visible={showFloating}
+            onClosePreview={() => setFloatingPreviewOpen(false)}
+            lang={settings.language}
+            status={recordingStatus}
+            elapsedSeconds={elapsedSeconds}
+            estimatedBytes={estimatedBytes}
+            webcamEnabled={webcamConfig.enabled}
+            webcamSize={webcamConfig.size}
+            onChangeWebcamSize={(size) => setWebcamConfig((prev) => ({ ...prev, size }))}
+            onToggleWebcam={() => handleToggleWebcam(!webcamConfig.enabled)}
+            systemSoundEnabled={systemSoundEnabled}
+            onToggleSystemSound={() => setSystemSoundEnabled((v) => !v)}
+            micEnabled={micEnabled}
+            onToggleMic={() => setMicEnabled((v) => !v)}
+            excludeWindow={settings.excludeRecorderWindow}
+            onToggleExcludeWindow={() =>
+              setSettings((s) => ({ ...s, excludeRecorderWindow: !s.excludeRecorderWindow }))
+            }
+            onPauseResume={pauseResume}
+            onStop={stopRecording}
+            onStart={handleStartClick}
+            onScreenshot={handleTakeScreenshot}
+            onOpenSettings={() => setView('settings')}
+            onExpandMain={() => setCompactBarExpanded(true)}
+          />
+
+          {/* Live Movable & Resizable Webcam Bubble synced with the recorded video overlay */}
+          <WebcamFloatingOverlay
+            visible={isActivelyRecording && webcamConfig.enabled && Boolean(webcamStream)}
+            stream={webcamStream}
+            config={webcamConfig}
+            lang={settings.language}
+            onChangeSize={(size) => setWebcamConfig((prev) => ({ ...prev, size }))}
+            onChangePosition={(pos) => {
+              customWebcamPosRef.current = pos;
+            }}
+            onHide={() => handleToggleWebcam(false)}
+          />
+        </>
+      )}
 
       {/* Modals */}
       <CustomRegionModal
@@ -1412,9 +1549,19 @@ export default function App() {
 
       <PlaybackModal
         item={playingItem}
-        onClose={() => setPlayingItem(null)}
+        onClose={() => {
+          setPlayingItem(null);
+          setIsResultPreview(false);
+        }}
         onEdit={handleEditRecording}
         onDownload={handleDownloadRecording}
+        onRecordAgain={() => {
+          setView('recorder');
+          setPlayingItem(null);
+          setIsResultPreview(false);
+        }}
+        isResultPreview={isResultPreview}
+        isDesktop={isDesktopApp}
         lang={settings.language}
       />
 

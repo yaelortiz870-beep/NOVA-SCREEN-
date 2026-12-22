@@ -1,5 +1,4 @@
-import type { OutputFormat, RecordingWithBlob, WebcamConfig } from '../types';
-import { formatDuration } from './storage';
+import type { OutputFormat, WebcamConfig } from '../types';
 
 export function pickSupportedMimeType(preferred: OutputFormat, audioOnly = false): {
   mimeType: string;
@@ -62,7 +61,8 @@ export function drawWebcamOverlay(
   canvasH: number,
   cfg: WebcamConfig,
   bgImage?: HTMLImageElement | null,
-  sourceOverride?: HTMLCanvasElement | null
+  sourceOverride?: HTMLCanvasElement | null,
+  customPos?: { nx: number; ny: number } | null
 ) {
   if (!sourceOverride && (!videoEl.videoWidth || !videoEl.videoHeight)) return;
 
@@ -78,7 +78,10 @@ export function drawWebcamOverlay(
 
   let x = canvasW - w - pad;
   let y = canvasH - h - pad;
-  if (cfg.overlayCorner === 'bottom-left') {
+  if (customPos) {
+    x = Math.round(Math.max(0, Math.min(canvasW - w, customPos.nx * (canvasW - w))));
+    y = Math.round(Math.max(0, Math.min(canvasH - h, customPos.ny * (canvasH - h))));
+  } else if (cfg.overlayCorner === 'bottom-left') {
     x = pad;
     y = canvasH - h - pad;
   } else if (cfg.overlayCorner === 'top-right') {
@@ -256,196 +259,4 @@ export async function captureVideoThumbnail(blob: Blob): Promise<string> {
       resolve('');
     };
   });
-}
-
-/**
- * Generates a real, playable, audible sample video clip using canvas.captureStream() + Web Audio.
- * Useful when users want to test the editor or when getDisplayMedia is restricted inside an iframe.
- */
-export async function generateSampleClip(
-  sourceFolder: string,
-  preferredFormat: OutputFormat = 'mp4',
-  durationSec = 5,
-  title = 'Demo NOVA SCREEN'
-): Promise<RecordingWithBlob> {
-  const width = 1280;
-  const height = 720;
-  const fps = 30;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d')!;
-
-  const stream = canvas.captureStream(fps);
-
-  let audioCtx: AudioContext | null = null;
-  try {
-    audioCtx = new AudioContext();
-    const dest = audioCtx.createMediaStreamDestination();
-    const gain = audioCtx.createGain();
-    gain.gain.value = 0.08;
-    const osc = audioCtx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(220, audioCtx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(440, audioCtx.currentTime + durationSec * 0.5);
-    osc.frequency.exponentialRampToValueAtTime(330, audioCtx.currentTime + durationSec);
-    osc.connect(gain);
-    gain.connect(dest);
-    osc.start();
-    osc.stop(audioCtx.currentTime + durationSec + 0.1);
-    dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
-  } catch {
-    // audio optional
-  }
-
-  const picked = pickSupportedMimeType(preferredFormat, false);
-  const recorder = picked.mimeType
-    ? new MediaRecorder(stream, { mimeType: picked.mimeType, videoBitsPerSecond: 3_000_000 })
-    : new MediaRecorder(stream);
-
-  const chunks: BlobPart[] = [];
-  recorder.ondataavailable = (e) => {
-    if (e.data && e.data.size > 0) chunks.push(e.data);
-  };
-
-  const done = new Promise<Blob>((resolve) => {
-    recorder.onstop = () => resolve(new Blob(chunks, { type: picked.mimeType || 'video/webm' }));
-  });
-
-  recorder.start(250);
-  const start = performance.now();
-
-  await new Promise<void>((resolve) => {
-    const step = () => {
-      const elapsed = (performance.now() - start) / 1000;
-      const p = Math.min(1, elapsed / durationSec);
-
-      // Clean dark studio background
-      const grad = ctx.createLinearGradient(0, 0, width, height);
-      grad.addColorStop(0, '#06090C');
-      grad.addColorStop(0.55, '#0C161D');
-      grad.addColorStop(1, '#071612');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, width, height);
-
-      // Subtle architectural grid
-      ctx.strokeStyle = 'rgba(255,255,255,0.04)';
-      ctx.lineWidth = 1;
-      for (let gx = 0; gx < width; gx += 64) {
-        ctx.beginPath();
-        ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, height);
-        ctx.stroke();
-      }
-      for (let gy = 0; gy < height; gy += 64) {
-        ctx.beginPath();
-        ctx.moveTo(0, gy);
-        ctx.lineTo(width, gy);
-        ctx.stroke();
-      }
-
-      // Moving turquoise / neon green orbit accent
-      const ox = width * (0.22 + 0.56 * p);
-      const oy = height * 0.5 + Math.sin(elapsed * 2.2) * 70;
-      const orb = ctx.createRadialGradient(ox, oy, 10, ox, oy, 220);
-      orb.addColorStop(0, 'rgba(34, 255, 136, 0.25)');
-      orb.addColorStop(0.45, 'rgba(0, 212, 200, 0.12)');
-      orb.addColorStop(1, 'rgba(0, 212, 200, 0)');
-      ctx.fillStyle = orb;
-      ctx.fillRect(0, 0, width, height);
-
-      // Center mock studio window
-      ctx.fillStyle = 'rgba(18, 25, 32, 0.9)';
-      ctx.strokeStyle = 'rgba(34, 255, 136, 0.35)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(140, 110, width - 280, height - 220, 24);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#22FF88';
-      ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('NOVA SCREEN', 196, 178);
-
-      ctx.fillStyle = '#F2F6F8';
-      ctx.font = '700 48px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(title, 196, 252);
-
-      ctx.fillStyle = '#8FA1B2';
-      ctx.font = '500 22px "JetBrains Mono", monospace';
-      ctx.fillText(`${formatDuration(elapsed)} / ${formatDuration(durationSec)}  ·  ${width}×${height}  ·  ${fps} FPS`, 196, 308);
-
-      // Animated equalizer bars representing real audio track
-      for (let i = 0; i < 28; i++) {
-        const amp = Math.abs(Math.sin(elapsed * 5 + i * 0.45)) * 68 + 14;
-        ctx.fillStyle = i % 2 === 0 ? '#22FF88' : '#00D4C8';
-        ctx.beginPath();
-        ctx.roundRect(196 + i * 26, 480 - amp, 14, amp, 4);
-        ctx.fill();
-      }
-
-      // Progress bar
-      ctx.fillStyle = 'rgba(255,255,255,0.12)';
-      ctx.beginPath();
-      ctx.roundRect(196, 520, width - 392, 10, 5);
-      ctx.fill();
-      const barGrad = ctx.createLinearGradient(196, 0, width - 196, 0);
-      barGrad.addColorStop(0, '#22FF88');
-      barGrad.addColorStop(1, '#00D4C8');
-      ctx.fillStyle = barGrad;
-      ctx.beginPath();
-      ctx.roundRect(196, 520, (width - 392) * p, 10, 5);
-      ctx.fill();
-
-      // Circular webcam frame preview corner
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(width - 210, height - 180, 58, 0, Math.PI * 2);
-      ctx.fillStyle = '#0D181B';
-      ctx.fill();
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = '#00D4C8';
-      ctx.stroke();
-      ctx.fillStyle = '#8FA1B2';
-      ctx.font = '600 13px "Plus Jakarta Sans", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('CAM', width - 210, height - 175);
-      ctx.restore();
-
-      if (elapsed < durationSec) {
-        requestAnimationFrame(step);
-      } else {
-        resolve();
-      }
-    };
-    requestAnimationFrame(step);
-  });
-
-  recorder.stop();
-  const blob = await done;
-  if (audioCtx) {
-    try {
-      await audioCtx.close();
-    } catch {
-      // ignore
-    }
-  }
-  const thumbnailDataUrl = await captureVideoThumbnail(blob);
-
-  return {
-    id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    title,
-    createdAt: Date.now(),
-    duration: durationSec,
-    size: blob.size,
-    width,
-    height,
-    fps,
-    mimeType: blob.type || picked.mimeType || 'video/webm',
-    formatLabel: picked.formatLabel,
-    thumbnailDataUrl,
-    hasAudio: true,
-    sourceFolder,
-    blob,
-  };
 }

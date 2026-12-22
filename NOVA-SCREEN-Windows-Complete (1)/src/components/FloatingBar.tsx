@@ -1,15 +1,13 @@
 import { useRef, useState } from 'react';
 import {
   Camera,
-  ChevronUp,
   EyeOff,
-  GripHorizontal,
+  Maximize2,
   Mic,
   MicOff,
-  Minimize2,
   Pause,
   Play,
-  Settings2,
+  SlidersHorizontal,
   Square,
   Video,
   VideoOff,
@@ -19,16 +17,19 @@ import {
 } from 'lucide-react';
 import { getCopy } from '../i18n';
 import { formatBytes, formatDuration } from '../lib/storage';
-import type { LanguageCode, RecordingStatus } from '../types';
+import type { LanguageCode, RecordingStatus, WebcamSize } from '../types';
 
 interface FloatingBarProps {
   visible: boolean;
+  embedded?: boolean;
   onClosePreview?: () => void;
   lang: LanguageCode;
   status: RecordingStatus;
   elapsedSeconds: number;
   estimatedBytes: number;
   webcamEnabled: boolean;
+  webcamSize?: WebcamSize;
+  onChangeWebcamSize?: (size: WebcamSize) => void;
   onToggleWebcam: () => void;
   systemSoundEnabled: boolean;
   onToggleSystemSound: () => void;
@@ -41,16 +42,20 @@ interface FloatingBarProps {
   onStart?: () => void;
   onScreenshot: () => void;
   onOpenSettings: () => void;
+  onExpandMain?: () => void;
 }
 
 export function FloatingBar({
   visible,
+  embedded = false,
   onClosePreview,
   lang,
   status,
   elapsedSeconds,
   estimatedBytes,
   webcamEnabled,
+  webcamSize = 'md',
+  onChangeWebcamSize,
   onToggleWebcam,
   systemSoundEnabled,
   onToggleSystemSound,
@@ -63,9 +68,10 @@ export function FloatingBar({
   onStart,
   onScreenshot,
   onOpenSettings,
+  onExpandMain,
 }: FloatingBarProps) {
   const t = getCopy(lang);
-  const [minimized, setMinimized] = useState(false);
+  const isEs = lang === 'es';
   const [showQuick, setShowQuick] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
   const dragRef = useRef({ active: false, ox: 0, oy: 0 });
@@ -76,6 +82,7 @@ export function FloatingBar({
   const isPaused = status === 'paused';
 
   const onPointerDown = (e: React.PointerEvent) => {
+    if (embedded) return;
     const parent = (e.currentTarget as HTMLElement).closest('[data-floating-bar]') as HTMLElement | null;
     if (!parent) return;
     const rect = parent.getBoundingClientRect();
@@ -88,9 +95,9 @@ export function FloatingBar({
   };
 
   const onPointerMove = (e: React.PointerEvent) => {
-    if (!dragRef.current.active) return;
-    const x = Math.max(8, Math.min(window.innerWidth - 120, e.clientX - dragRef.current.ox));
-    const y = Math.max(8, Math.min(window.innerHeight - 56, e.clientY - dragRef.current.oy));
+    if (embedded || !dragRef.current.active) return;
+    const x = Math.max(8, Math.min(window.innerWidth - 160, e.clientX - dragRef.current.ox));
+    const y = Math.max(8, Math.min(window.innerHeight - 64, e.clientY - dragRef.current.oy));
     setPos({ x, y });
   };
 
@@ -98,19 +105,31 @@ export function FloatingBar({
     dragRef.current.active = false;
   };
 
-  const style: React.CSSProperties = pos
+  const wrapperStyle: React.CSSProperties | undefined = embedded
+    ? undefined
+    : pos
     ? { left: `${pos.x}px`, top: `${pos.y}px`, transform: 'none' }
-    : { left: '50%', bottom: '20px', transform: 'translateX(-50%)' };
+    : { left: '50%', bottom: '28px', transform: 'translateX(-50%)' };
+
+  const webcamSizes: { id: WebcamSize; label: string }[] = [
+    { id: 'sm', label: isEs ? 'Pequeña' : 'Small' },
+    { id: 'md', label: isEs ? 'Mediana' : 'Medium' },
+    { id: 'lg', label: isEs ? 'Grande' : 'Large' },
+  ];
 
   return (
     <div
       data-floating-bar
-      style={style}
-      className="fixed z-40 max-w-[calc(100vw-16px)] select-none"
+      style={wrapperStyle}
+      className={
+        embedded
+          ? 'flex h-full w-full items-center justify-center select-none'
+          : 'fixed z-50 max-w-[calc(100vw-16px)] select-none'
+      }
     >
-      {showQuick && !minimized && (
-        <div className="mb-2 w-64 rounded-xl border border-white/15 bg-[#0A0F14]/95 p-3 text-xs text-white shadow-2xl backdrop-blur-md">
-          <div className="mb-2 flex items-center justify-between font-semibold">
+      {showQuick && !embedded && (
+        <div className="mb-2.5 w-64 rounded-2xl border border-white/15 bg-[#0A0F14]/96 p-3.5 text-xs text-white shadow-2xl backdrop-blur-md">
+          <div className="mb-2.5 flex items-center justify-between font-semibold">
             <span>{t.floating.quickSettings}</span>
             <button
               type="button"
@@ -120,11 +139,35 @@ export function FloatingBar({
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="space-y-2">
+          <div className="space-y-2.5">
+            {onChangeWebcamSize && (
+              <div className="space-y-1">
+                <div className="text-[11px] text-white/60">
+                  {isEs ? 'Tamaño de cámara' : 'Camera size'}
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {webcamSizes.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => onChangeWebcamSize(s.id)}
+                      className={`cursor-pointer rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                        webcamSize === s.id
+                          ? 'bg-[#22FF88] text-[#04140B]'
+                          : 'bg-white/8 text-white/75 hover:bg-white/15'
+                      }`}
+                    >
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={onToggleExcludeWindow}
-              className="flex w-full cursor-pointer items-center justify-between rounded-lg bg-white/5 px-2.5 py-2 hover:bg-white/10"
+              className="flex w-full cursor-pointer items-center justify-between rounded-lg bg-white/6 px-2.5 py-2 hover:bg-white/12"
             >
               <span className="flex items-center gap-2">
                 <EyeOff className="h-3.5 w-3.5 text-[#00D4C8]" />
@@ -134,6 +177,7 @@ export function FloatingBar({
                 {excludeWindow ? 'ON' : 'OFF'}
               </span>
             </button>
+
             <button
               type="button"
               onClick={() => {
@@ -148,82 +192,72 @@ export function FloatingBar({
         </div>
       )}
 
-      {minimized ? (
-        <div className="flex items-center gap-2 rounded-full border border-white/15 bg-[#080C10]/94 px-3 py-1.5 text-white shadow-2xl backdrop-blur-md">
-          <button
-            type="button"
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            className="cursor-grab text-white/50 hover:text-white active:cursor-grabbing"
-            title="Mover"
-          >
-            <GripHorizontal className="h-3.5 w-3.5" />
-          </button>
-          <span className={`h-2 w-2 rounded-full ${isRec ? (isPaused ? 'bg-amber-400' : 'bg-red-500') : 'bg-[#22FF88]'}`} />
-          <span className="font-mono-tabular text-xs font-semibold">{formatDuration(elapsedSeconds)}</span>
-          {isRec && (
-            <button
-              type="button"
-              onClick={onStop}
-              title={t.floating.stop}
-              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full bg-red-500 text-white hover:opacity-90"
-            >
-              <Square className="h-2.5 w-2.5 fill-current" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setMinimized(false)}
-            title={t.floating.expand}
-            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full hover:bg-white/10"
-          >
-            <ChevronUp className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      ) : (
-        <div className="flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-white/15 bg-[#080C10]/94 px-2.5 py-1.5 text-white shadow-2xl backdrop-blur-md">
-          {/* Drag grip */}
-          <button
-            type="button"
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            className="flex h-8 w-5 shrink-0 cursor-grab items-center justify-center text-white/45 hover:text-white active:cursor-grabbing"
-            aria-label="Drag floating bar"
-          >
-            <GripHorizontal className="h-4 w-4" />
-          </button>
+      {/* Exact compact pill bar matching Snapshot_261222141702_38df5316.png */}
+      <div
+        className={`flex items-center gap-2 rounded-full border border-white/12 bg-[#0B1014]/96 px-3.5 py-2 text-white shadow-2xl backdrop-blur-md ${
+          embedded ? 'desktop-drag w-full justify-between' : ''
+        }`}
+      >
+        {/* 6-dot drag grip */}
+        <button
+          type="button"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          title={isEs ? 'Mover barra' : 'Drag bar'}
+          aria-label="Drag bar"
+          className={`flex h-8 w-5 shrink-0 items-center justify-center text-white/45 hover:text-white ${
+            embedded ? 'desktop-drag cursor-move' : 'cursor-grab active:cursor-grabbing'
+          }`}
+        >
+          <span className="grid grid-cols-3 gap-[3px]">
+            <span className="h-[3px] w-[3px] rounded-full bg-current" />
+            <span className="h-[3px] w-[3px] rounded-full bg-current" />
+            <span className="h-[3px] w-[3px] rounded-full bg-current" />
+            <span className="h-[3px] w-[3px] rounded-full bg-current" />
+            <span className="h-[3px] w-[3px] rounded-full bg-current" />
+            <span className="h-[3px] w-[3px] rounded-full bg-current" />
+          </span>
+        </button>
 
-          {/* Timer + Live file size */}
-          <div className="flex shrink-0 items-center gap-2 border-r border-white/12 pr-2.5">
-            <span className={`h-2 w-2 rounded-full ${isRec ? (isPaused ? 'bg-amber-400' : 'bg-red-500') : 'bg-[#22FF88]'}`} />
-            <div className="leading-none">
-              <div className="font-mono-tabular text-xs font-semibold">{formatDuration(elapsedSeconds)}</div>
-              <div className="mt-0.5 font-mono-tabular text-[10px] text-white/55">
-                {formatBytes(estimatedBytes)}
-              </div>
+        {/* Live red dot + Timer + File size */}
+        <div className="desktop-no-drag flex shrink-0 items-center gap-2.5 border-r border-white/12 pr-3">
+          <span
+            className={`h-2.5 w-2.5 rounded-full ${
+              isRec ? (isPaused ? 'bg-amber-400' : 'bg-[#FF3B47] nova-rec-active') : 'bg-[#22FF88]'
+            }`}
+          />
+          <div className="leading-tight">
+            <div className="font-mono-tabular text-sm font-bold tracking-wide text-white">
+              {formatDuration(elapsedSeconds)}
+            </div>
+            <div className="font-mono-tabular text-[11px] font-medium text-white/50">
+              {formatBytes(estimatedBytes)}
             </div>
           </div>
+        </div>
 
-          {/* Primary transport */}
+        {/* Pause & solid red square Stop buttons */}
+        <div className="desktop-no-drag flex shrink-0 items-center gap-2 border-r border-white/12 pr-3">
           {isRec ? (
             <>
               <button
                 type="button"
                 onClick={onPauseResume}
                 title={isPaused ? t.floating.resume : t.floating.pause}
-                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
+                aria-label={isPaused ? t.floating.resume : t.floating.pause}
+                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl bg-white/10 text-white transition-colors hover:bg-white/18"
               >
-                {isPaused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+                {isPaused ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
               </button>
               <button
                 type="button"
                 onClick={onStop}
                 title={t.floating.stop}
-                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-red-500 text-white transition-opacity hover:opacity-90"
+                aria-label={t.floating.stop}
+                className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl bg-[#FF3B47] text-white shadow-lg shadow-red-500/25 transition-opacity hover:opacity-90"
               >
-                <Square className="h-3 w-3 fill-current" />
+                <Square className="h-3.5 w-3.5 fill-current" />
               </button>
             </>
           ) : (
@@ -231,99 +265,108 @@ export function FloatingBar({
               <button
                 type="button"
                 onClick={onStart}
-                className="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-[#22FF88] px-2.5 text-xs font-bold text-[#04140B] hover:opacity-90"
+                className="flex h-10 cursor-pointer items-center gap-1 rounded-xl bg-[#22FF88] px-3.5 text-xs font-bold text-[#04140B] hover:opacity-90"
               >
                 REC
               </button>
             )
           )}
+        </div>
 
-          <span className="mx-0.5 h-5 w-px shrink-0 bg-white/12" aria-hidden="true" />
-
-          {/* Secondary capture controls */}
+        {/* Snapshot, Webcam, System Audio, Mic, Exclude, Quick Settings, Restore/Expand */}
+        <div className="desktop-no-drag flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={onScreenshot}
             title={t.floating.snapshot}
-            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-white/80 transition-colors hover:bg-white/10 hover:text-white"
+            aria-label={t.floating.snapshot}
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-white/80 transition-colors hover:bg-white/10 hover:text-white"
           >
-            <Camera className="h-3.5 w-3.5" />
+            <Camera className="h-4 w-4" />
           </button>
 
           <button
             type="button"
             onClick={onToggleWebcam}
             title={t.floating.camera}
-            className={`flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors ${
-              webcamEnabled ? 'bg-[#00D4C8]/20 text-[#00D4C8]' : 'text-white/55 hover:bg-white/10 hover:text-white'
+            aria-label={t.floating.camera}
+            className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl transition-colors ${
+              webcamEnabled
+                ? 'bg-[#00D4C8]/18 text-[#00D4C8] ring-1 ring-inset ring-[#00D4C8]/30'
+                : 'text-white/55 hover:bg-white/10 hover:text-white'
             }`}
           >
-            {webcamEnabled ? <Video className="h-3.5 w-3.5" /> : <VideoOff className="h-3.5 w-3.5" />}
+            {webcamEnabled ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
           </button>
 
           <button
             type="button"
             onClick={onToggleSystemSound}
             title={t.floating.systemSound}
-            className={`flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors ${
-              systemSoundEnabled ? 'text-[#22FF88] hover:bg-white/10' : 'text-white/50 hover:bg-white/10'
+            aria-label={t.floating.systemSound}
+            className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl transition-colors ${
+              systemSoundEnabled ? 'text-[#22FF88] hover:bg-white/10' : 'text-white/45 hover:bg-white/10'
             }`}
           >
-            {systemSoundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+            {systemSoundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
           </button>
 
           <button
             type="button"
             onClick={onToggleMic}
             title={t.floating.mic}
-            className={`flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors ${
-              micEnabled ? 'text-[#22FF88] hover:bg-white/10' : 'text-white/50 hover:bg-white/10'
+            aria-label={t.floating.mic}
+            className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl transition-colors ${
+              micEnabled ? 'text-[#22FF88] hover:bg-white/10' : 'text-white/45 hover:bg-white/10'
             }`}
           >
-            {micEnabled ? <Mic className="h-3.5 w-3.5" /> : <MicOff className="h-3.5 w-3.5" />}
+            {micEnabled ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
           </button>
 
           <button
             type="button"
             onClick={onToggleExcludeWindow}
             title={excludeWindow ? t.floating.excluded : t.floating.exclude}
-            className={`flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors ${
-              excludeWindow ? 'bg-white/12 text-[#00D4C8]' : 'text-white/55 hover:bg-white/10 hover:text-white'
+            aria-label={excludeWindow ? t.floating.excluded : t.floating.exclude}
+            className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl transition-colors ${
+              excludeWindow ? 'bg-white/10 text-[#00D4C8]' : 'text-white/55 hover:bg-white/10 hover:text-white'
             }`}
           >
-            <EyeOff className="h-3.5 w-3.5" />
+            <EyeOff className="h-4 w-4" />
           </button>
 
           <button
             type="button"
-            onClick={() => setShowQuick((s) => !s)}
+            onClick={() => (embedded ? onOpenSettings() : setShowQuick((s) => !s))}
             title={t.floating.quickSettings}
-            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+            aria-label={t.floating.quickSettings}
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-white/75 transition-colors hover:bg-white/10 hover:text-white"
           >
-            <Settings2 className="h-3.5 w-3.5" />
+            <SlidersHorizontal className="h-4 w-4" />
           </button>
 
           <button
             type="button"
-            onClick={() => setMinimized(true)}
-            title={t.floating.minimize}
-            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+            onClick={onExpandMain || onClosePreview}
+            title={isEs ? 'Volver al panel principal' : 'Return to main panel'}
+            aria-label={isEs ? 'Volver al panel principal' : 'Return to main panel'}
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-white/75 transition-colors hover:bg-white/10 hover:text-white"
           >
-            <Minimize2 className="h-3.5 w-3.5" />
+            <Maximize2 className="h-4 w-4" />
           </button>
 
-          {!isRec && onClosePreview && (
+          {!isRec && !embedded && onClosePreview && (
             <button
               type="button"
               onClick={onClosePreview}
-              title={lang === 'es' ? 'Cerrar vista previa' : 'Close preview'}
-              className="flex h-8 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg text-white/50 hover:bg-white/10 hover:text-white"
+              title={isEs ? 'Cerrar barra' : 'Close bar'}
+              className="flex h-8 w-7 cursor-pointer items-center justify-center rounded-lg text-white/45 hover:bg-white/10 hover:text-white"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           )}
         </div>
-      )}
+      </div>
     </div>
   );
 }

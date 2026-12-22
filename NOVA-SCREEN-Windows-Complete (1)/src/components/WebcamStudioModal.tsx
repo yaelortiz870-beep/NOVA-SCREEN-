@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera, FlipHorizontal2, ImagePlus, X } from 'lucide-react';
 import type { ImageSegmenter } from '@mediapipe/tasks-vision';
 import { getCopy } from '../i18n';
-import { compositeWebcamFrame, ensurePersonSegmenter } from '../lib/personSegmenter';
+import { compositeWebcamFrame, ensurePersonSegmenter, loadSafeBgImage } from '../lib/personSegmenter';
 import {
   BUILTIN_BACKGROUNDS,
   GRADIENT_BG_PRESETS,
@@ -93,10 +93,7 @@ export function WebcamStudioModal({
       bgImgRef.current = null;
       return;
     }
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.src = config.bgImageUrl;
-    bgImgRef.current = img;
+    bgImgRef.current = loadSafeBgImage(config.bgImageUrl);
   }, [config.bgImageUrl]);
 
   useEffect(() => {
