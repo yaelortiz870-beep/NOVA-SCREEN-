@@ -1,0 +1,39 @@
+
+
+name: Build NOVA SCREEN Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        working-directory: "NOVA-SCREEN-Windows-Complete (1)"
+        run: npm ci
+
+      - name: Build Windows executables
+        working-directory: "NOVA-SCREEN-Windows-Complete (1)"
+        run: npm run build:win
+
+      - name: Upload EXE files
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-SCREEN-WINDOWS
+          path: "NOVA-SCREEN-Windows-Complete (1)/release/*.exe"
+          if-no-files-found: error
+          retention-days: 14
