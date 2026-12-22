@@ -1,0 +1,6 @@
+{
+  "name": "NOVA SCREEN",
+  "description": "Grabador y editor de pantalla profesional con cámara web personalizable, audio del sistema y micrófono, barra flotante compacta e historial local.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

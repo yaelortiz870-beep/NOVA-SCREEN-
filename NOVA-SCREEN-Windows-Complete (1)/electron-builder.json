@@ -1,0 +1,45 @@
+{
+  "appId": "com.novascreen.desktop",
+  "productName": "NOVA SCREEN",
+  "copyright": "NOVA SCREEN",
+  "asar": true,
+  "npmRebuild": false,
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/main.cjs",
+    "electron/preload.cjs",
+    "public/assets/nova-screen-icon.ico",
+    "public/assets/nova-screen-icon.png",
+    "public/assets/nova-screen-icon.svg",
+    "package.json"
+  ],
+  "win": {
+    "target": [
+      { "target": "nsis", "arch": ["x64"] },
+      { "target": "portable", "arch": ["x64"] }
+    ],
+    "icon": "public/assets/nova-screen-icon.ico",
+    "requestedExecutionLevel": "asInvoker",
+    "executableName": "NOVA SCREEN"
+  },
+  "nsis": {
+    "artifactName": "NOVA SCREEN Setup.${ext}",
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "NOVA SCREEN",
+    "installerIcon": "public/assets/nova-screen-icon.ico",
+    "uninstallerIcon": "public/assets/nova-screen-icon.ico",
+    "installerHeaderIcon": "public/assets/nova-screen-icon.ico",
+    "deleteAppDataOnUninstall": false
+  },
+  "portable": {
+    "artifactName": "NOVA SCREEN Portable.${ext}",
+    "requestExecutionLevel": "user"
+  }
+}
