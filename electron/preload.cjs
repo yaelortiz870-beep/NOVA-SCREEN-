@@ -20,7 +20,6 @@ contextBridge.exposeInMainWorld('novaDesktop', {
   chooseFolder: (currentPath) => ipcRenderer.invoke('nova:choose-folder', currentPath),
   getDefaultFolder: () => ipcRenderer.invoke('nova:get-default-folder'),
   saveRecording: (payload) => ipcRenderer.invoke('nova:save-recording', payload),
-  readRecordingFile: (filePath) => ipcRenderer.invoke('nova:read-recording-file', filePath),
   saveScreenshot: (payload) => ipcRenderer.invoke('nova:save-screenshot', payload),
   getMediaToolsStatus: () => ipcRenderer.invoke('nova:get-media-tools-status'),
   probeVideo: (filePath) => ipcRenderer.invoke('nova:probe-video', filePath),

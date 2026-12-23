@@ -32,7 +32,7 @@ if not errorlevel 1 (
 where node >nul 2>nul
 if errorlevel 1 (
   echo [ERROR] No se encontro Node.js en este equipo.
-  echo SOLUCION 1: Instala Node.js 20+ desde https://nodejs.org (solo para compilar).
+  echo SOLUCION 1: Instala Node.js 22 LTS (o 20.19+) desde https://nodejs.org (solo para compilar).
   echo SOLUCION 2: Sube esta carpeta a GitHub y ejecuta "Build Windows Installer".
   pause
   exit /b 1

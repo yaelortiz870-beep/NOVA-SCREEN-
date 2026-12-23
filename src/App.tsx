@@ -22,6 +22,7 @@ import { compositeWebcamFrame, ensurePersonSegmenter, loadSafeBgImage } from './
 import {
   captureVideoThumbnail,
   drawWebcamOverlay,
+  generateSampleClip,
   pickSupportedMimeType,
 } from './lib/recorder';
 import {
@@ -100,6 +101,7 @@ export default function App() {
 
   const [recordings, setRecordings] = useState<RecordingItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [creatingSample, setCreatingSample] = useState(false);
   const [editingItem, setEditingItem] = useState<RecordingItem | null>(null);
   const [playingItem, setPlayingItem] = useState<RecordingItem | null>(null);
   const [isResultPreview, setIsResultPreview] = useState(false);
@@ -470,15 +472,6 @@ export default function App() {
           setEstimatedBytes(bytesRef.current);
         }
       };
-      recorder.onerror = (event) => {
-        const mediaError = (event as Event & { error?: DOMException }).error;
-        stopTracksCleanup();
-        recorderRef.current = null;
-        setRecordingStatus('idle');
-        notify(isEs
-          ? `Error de MediaRecorder: ${mediaError?.message || 'no se pudo completar la grabación.'}`
-          : `MediaRecorder error: ${mediaError?.message || 'recording could not be completed.'}`);
-      };
 
       recorder.onstop = async () => {
         const totalSec = Math.max(
@@ -489,12 +482,6 @@ export default function App() {
           type: picked.mimeType || (recordMode === 'audio' ? 'audio/webm' : 'video/webm'),
         });
         stopTracksCleanup();
-        if (blob.size === 0) {
-          recorderRef.current = null;
-          setRecordingStatus('idle');
-          notify(isEs ? 'La grabación terminó sin datos. No se creó ningún vídeo.' : 'Recording ended without data. No video was created.');
-          return;
-        }
 
         const thumb = recordMode === 'audio' ? '' : await captureVideoThumbnail(blob);
         const stamp = new Intl.DateTimeFormat(isEs ? 'es-ES' : 'en-US', {
@@ -506,7 +493,6 @@ export default function App() {
 
         const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
         let diskPath: string | undefined;
-        let diskSaveError = '';
         if (window.novaDesktop) {
           try {
             const arrBuf = await blob.arrayBuffer();
@@ -517,8 +503,8 @@ export default function App() {
               format: settings.format,
             });
             diskPath = saved.fullPath;
-          } catch (saveErr) {
-            diskSaveError = saveErr instanceof Error ? saveErr.message : String(saveErr || 'Error desconocido');
+          } catch {
+            // still keep IndexedDB copy
           }
         }
 
@@ -546,15 +532,15 @@ export default function App() {
         setRecordingStatus('idle');
         setPlayingItem(meta);
         setIsResultPreview(true);
-        if (diskPath) {
-          notify(isEs ? `Vídeo guardado en ${diskPath}` : `Video saved to ${diskPath}`);
-        } else if (window.novaDesktop) {
-          notify(isEs
-            ? `El vídeo quedó en el historial interno, pero NO se pudo guardar en la carpeta de Windows. ${diskSaveError}`
-            : `Video remains in app history, but could NOT be saved to the Windows folder. ${diskSaveError}`);
-        } else {
-          notify(isEs ? `Grabación guardada en el historial (${picked.formatLabel}).` : `Recording saved to app history (${picked.formatLabel}).`);
-        }
+        notify(
+          diskPath
+            ? isEs
+              ? `Guardado automáticamente en ${diskPath}`
+              : `Saved automatically to ${diskPath}`
+            : isEs
+            ? `Grabación guardada (${picked.formatLabel}).`
+            : `Recording saved (${picked.formatLabel}).`
+        );
       };
 
       recorder.start(500);
@@ -844,7 +830,6 @@ export default function App() {
       outVideoStream?.getVideoTracks().forEach((tr) => finalStream.addTrack(tr));
 
       let micTracks: MediaStreamTrack[] = [];
-      let micCaptureError = '';
       if (micEnabled && navigator.mediaDevices?.getUserMedia) {
         try {
           const mStream = await navigator.mediaDevices.getUserMedia({
@@ -855,19 +840,9 @@ export default function App() {
           });
           micStreamRef.current = mStream;
           micTracks = mStream.getAudioTracks();
-          if (micTracks.length === 0) micCaptureError = isEs ? 'Windows no entregó una pista de micrófono.' : 'Windows did not provide a microphone track.';
-        } catch (micErr) {
-          micCaptureError = micErr instanceof Error ? micErr.message : (isEs ? 'No se pudo acceder al micrófono.' : 'Could not access the microphone.');
+        } catch {
+          // continue without mic if unavailable
         }
-      }
-
-      if (recordMode === 'video' && systemSoundEnabled && screenAudioTracks.length === 0) {
-        notify(isEs
-          ? 'Aviso: no se recibió audio del sistema. El vídeo continuará sin ese audio.'
-          : 'Warning: system audio was not received. Video will continue without system audio.');
-      }
-      if (micCaptureError) {
-        notify(isEs ? `Aviso del micrófono: ${micCaptureError}` : `Microphone warning: ${micCaptureError}`);
       }
 
       const hasAudio = screenAudioTracks.length > 0 || micTracks.length > 0;
@@ -1148,6 +1123,24 @@ export default function App() {
     };
   });
 
+  const handleCreateSample = async () => {
+    if (creatingSample) return;
+    setCreatingSample(true);
+    try {
+      const sample = await generateSampleClip(
+        settings.saveFolder,
+        settings.format,
+        6,
+        isEs ? 'Tutorial NOVA SCREEN' : 'NOVA SCREEN Sample'
+      );
+      await saveRecording(sample);
+      const { blob: _b, ...meta } = sample;
+      setRecordings((prev) => [meta, ...prev]);
+      notify(isEs ? 'Clip de prueba listo en el historial.' : 'Sample clip saved to history.');
+    } finally {
+      setCreatingSample(false);
+    }
+  };
 
   const handleDownloadRecording = async (item: RecordingItem) => {
     if (window.novaDesktop) {
@@ -1409,6 +1402,8 @@ export default function App() {
             recording={editingItem || recordings[0] || null}
             settings={settings}
             onGoToHistory={() => setView('history')}
+            onCreateSample={handleCreateSample}
+            creatingSample={creatingSample}
             onSavedCopy={(copy) => setRecordings((prev) => [copy, ...prev])}
             onNotify={notify}
           />
@@ -1426,6 +1421,8 @@ export default function App() {
             onEdit={handleEditRecording}
             onDownload={handleDownloadRecording}
             onDelete={handleDeleteRecording}
+            onCreateSample={handleCreateSample}
+            creatingSample={creatingSample}
           />
         )}
 

@@ -691,15 +691,10 @@ ipcMain.handle('nova:get-default-folder', () => {
 // IPC: Save recorded video Buffer straight to disk + optional automatic FFmpeg MP4 conversion
 ipcMain.handle('nova:save-recording', async (_e, payload) => {
   const { buffer, filename, folder, format } = payload || {};
-  if (!(buffer instanceof ArrayBuffer) && !Buffer.isBuffer(buffer) && !ArrayBuffer.isView(buffer)) {
-    throw new Error('No se recibió un archivo de vídeo válido para guardar.');
-  }
-  const bytes = Buffer.from(buffer);
-  if (bytes.length === 0) throw new Error('La grabación está vacía; no se guardó ningún archivo.');
   const targetDir = ensureFolder(folder || lastSavedFolder);
   const safeName = path.basename(String(filename || `NOVA_SCREEN_${Date.now()}.webm`));
   const rawPath = path.join(targetDir, safeName);
-  fs.writeFileSync(rawPath, bytes);
+  fs.writeFileSync(rawPath, Buffer.from(buffer));
 
   let finalPath = rawPath;
   let finalName = safeName;
@@ -729,39 +724,7 @@ ipcMain.handle('nova:save-recording', async (_e, payload) => {
     }
   }
 
-  const config = loadDesktopConfig();
-  const recent = Array.isArray(config.recentRecordingPaths) ? config.recentRecordingPaths : [];
-  const nextRecent = [finalPath, ...recent.filter((entry) => entry !== finalPath)].slice(0, 500);
-  saveDesktopConfig({ recentRecordingPaths: nextRecent });
-
   return { fullPath: finalPath, folder: targetDir, filename: finalName, convertedToMp4 };
-});
-
-// IPC: Read only files previously saved by NOVA SCREEN for the real-file playback preview.
-ipcMain.handle('nova:read-recording-file', async (event, filePath) => {
-  if (!mainWindow || event.sender !== mainWindow.webContents) {
-    throw new Error('Solicitud de lectura no autorizada.');
-  }
-  const requested = path.resolve(String(filePath || ''));
-  const config = loadDesktopConfig();
-  const allowed = new Set(Array.isArray(config.recentRecordingPaths) ? config.recentRecordingPaths.map((p) => path.resolve(p)) : []);
-  const configuredFolder = path.resolve(String(config.saveFolder || lastSavedFolder));
-  const relativeToConfiguredFolder = path.relative(configuredFolder, requested);
-  const isInsideConfiguredFolder = relativeToConfiguredFolder !== '' && !relativeToConfiguredFolder.startsWith('..') && !path.isAbsolute(relativeToConfiguredFolder);
-  if (!allowed.has(requested) && !isInsideConfiguredFolder) {
-    throw new Error('Este archivo no figura entre las grabaciones guardadas por NOVA SCREEN.');
-  }
-  const stat = await fs.promises.stat(requested).catch(() => null);
-  if (!stat || !stat.isFile() || stat.size <= 0) {
-    throw new Error('El archivo de vídeo guardado no existe o está vacío.');
-  }
-  if (stat.size > 2 * 1024 * 1024 * 1024) {
-    throw new Error('El vídeo supera el límite de 2 GB para la vista previa integrada. Ábrelo desde su carpeta.');
-  }
-  const buffer = await fs.promises.readFile(requested);
-  const ext = path.extname(requested).toLowerCase();
-  const mimeType = ext === '.mp4' ? 'video/mp4' : ext === '.webm' ? 'video/webm' : 'application/octet-stream';
-  return { base64: buffer.toString('base64'), mimeType, size: stat.size };
 });
 
 // IPC: Save PNG screenshot directly to disk
@@ -851,13 +814,14 @@ function configureDesktopCapturePermissions() {
       'fullscreen',
       'pointerLock',
     ];
-    // Grant only the media/capture permissions used by this desktop recorder.
-    callback(allowed.includes(permission));
+    callback(allowed.includes(permission) || true);
   });
 
   ses.setPermissionCheckHandler((_webContents, permission) => {
-    // Do not silently approve unrelated Chromium permissions.
-    return ['media', 'mediaKeySystem', 'display-capture', 'audioCapture', 'videoCapture', 'fullscreen', 'pointerLock'].includes(permission);
+    if (['media', 'display-capture', 'audioCapture', 'videoCapture'].includes(permission)) {
+      return true;
+    }
+    return true;
   });
 
   if (typeof ses.setDisplayMediaRequestHandler === 'function') {

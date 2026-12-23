@@ -35,7 +35,6 @@ export interface NovaDesktopBridge {
     folder?: string;
     format?: 'mp4' | 'webm';
   }) => Promise<{ fullPath: string; folder: string; filename: string; convertedToMp4?: boolean }>;
-  readRecordingFile: (filePath: string) => Promise<{ base64: string; mimeType: string; size: number }>;
   saveScreenshot: (payload: {
     dataUrl: string;
     filename: string;

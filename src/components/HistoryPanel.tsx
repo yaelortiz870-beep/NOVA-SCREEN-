@@ -3,6 +3,7 @@ import {
   Film,
   FolderOpen,
   Play,
+  Plus,
   Scissors,
   Search,
   Trash2,
@@ -20,6 +21,8 @@ interface HistoryPanelProps {
   onEdit: (item: RecordingItem) => void;
   onDownload: (item: RecordingItem) => void;
   onDelete: (id: string) => void;
+  onCreateSample: () => void;
+  creatingSample: boolean;
 }
 
 export function HistoryPanel({
@@ -31,6 +34,8 @@ export function HistoryPanel({
   onEdit,
   onDownload,
   onDelete,
+  onCreateSample,
+  creatingSample,
 }: HistoryPanelProps) {
   const t = getCopy(lang);
   const [query, setQuery] = useState('');
@@ -71,6 +76,15 @@ export function HistoryPanel({
               className="w-48 rounded-lg border border-[var(--nova-border)] bg-[var(--nova-panel)] py-1.5 pr-3 pl-8 text-xs text-[var(--nova-text)] placeholder:text-[var(--nova-text-muted)] focus:border-[var(--nova-accent)] focus:outline-none sm:w-56"
             />
           </div>
+          <button
+            type="button"
+            onClick={onCreateSample}
+            disabled={creatingSample}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--nova-border-strong)] bg-[var(--nova-panel)] px-3 py-1.5 text-xs font-medium text-[var(--nova-text)] transition-colors hover:border-[var(--nova-accent)] disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5 text-[var(--nova-accent)]" />
+            {creatingSample ? '…' : t.history.createSample}
+          </button>
         </div>
       </div>
 
@@ -88,6 +102,15 @@ export function HistoryPanel({
           <Film className="mb-3 h-9 w-9 text-[var(--nova-text-muted)] opacity-65" strokeWidth={1.5} />
           <p className="text-sm font-medium text-[var(--nova-text)]">{t.history.emptyTitle}</p>
           <p className="mt-1 max-w-md text-xs text-[var(--nova-text-muted)]">{t.history.emptyDesc}</p>
+          <button
+            type="button"
+            onClick={onCreateSample}
+            disabled={creatingSample}
+            className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--nova-accent)] px-4 py-2 text-xs font-semibold text-[var(--nova-accent-ink)] hover:opacity-90 disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {creatingSample ? '…' : t.history.createSample}
+          </button>
         </div>
       ) : (
         <div className="divide-y divide-[var(--nova-border)] overflow-hidden rounded-xl border border-[var(--nova-border)]">

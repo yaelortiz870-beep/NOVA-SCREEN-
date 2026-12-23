@@ -34,7 +34,6 @@ export function PlaybackModal({
   const t = getCopy(lang);
   const isEs = lang === 'es';
   const [url, setUrl] = useState<string>('');
-  const [loadError, setLoadError] = useState<string>('');
 
   useEffect(() => {
     if (!item) {
@@ -43,38 +42,16 @@ export function PlaybackModal({
     }
     let objectUrl = '';
     let cancelled = false;
-    setUrl('');
-    setLoadError('');
-    const loadPreview = async () => {
-      try {
-        if (isDesktop && item.diskPath && window.novaDesktop?.readRecordingFile) {
-          const savedFile = await window.novaDesktop.readRecordingFile(item.diskPath);
-          if (cancelled) return;
-          const binary = atob(savedFile.base64);
-          const bytes = new Uint8Array(binary.length);
-          for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-          objectUrl = URL.createObjectURL(new Blob([bytes], { type: savedFile.mimeType || item.mimeType }));
-          setUrl(objectUrl);
-          return;
-        }
-        if (isDesktop && item.diskPath) {
-          throw new Error('La aplicación no puede abrir el archivo físico guardado.');
-        }
-        const full = await getRecordingById(item.id);
-        if (cancelled) return;
-        if (!full) throw new Error('No se encontró el vídeo guardado para reproducirlo.');
-        objectUrl = URL.createObjectURL(full.blob);
-        setUrl(objectUrl);
-      } catch (err) {
-        if (!cancelled) setLoadError(err instanceof Error ? err.message : String(err));
-      }
-    };
-    void loadPreview();
+    getRecordingById(item.id).then((full) => {
+      if (cancelled || !full) return;
+      objectUrl = URL.createObjectURL(full.blob);
+      setUrl(objectUrl);
+    });
     return () => {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [item, isDesktop]);
+  }, [item]);
 
   if (!item) return null;
 
@@ -119,8 +96,8 @@ export function PlaybackModal({
           {url ? (
             <video src={url} controls autoPlay className="max-h-[62vh] aspect-video w-full object-contain" />
           ) : (
-            <div className="flex aspect-video w-full items-center justify-center px-6 text-center text-xs text-white/60">
-              {loadError || (isEs ? 'Cargando video…' : 'Loading video…')}
+            <div className="flex aspect-video w-full items-center justify-center text-xs text-white/60">
+              {isEs ? 'Cargando video…' : 'Loading video…'}
             </div>
           )}
         </div>

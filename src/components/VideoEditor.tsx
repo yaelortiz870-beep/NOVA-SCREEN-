@@ -37,6 +37,8 @@ interface VideoEditorProps {
   recording: RecordingItem | null;
   settings: AppSettings;
   onGoToHistory: () => void;
+  onCreateSample: () => void;
+  creatingSample: boolean;
   onSavedCopy: (item: RecordingItem) => void;
   onNotify: (msg: string) => void;
 }
@@ -45,6 +47,8 @@ export function VideoEditor({
   recording,
   settings,
   onGoToHistory,
+  onCreateSample,
+  creatingSample,
   onSavedCopy,
   onNotify,
 }: VideoEditorProps) {
@@ -450,6 +454,15 @@ export function VideoEditor({
             className="cursor-pointer rounded-lg border border-[var(--nova-border-strong)] bg-[var(--nova-panel)] px-4 py-2 text-xs font-semibold text-[var(--nova-text)] hover:border-[var(--nova-accent)]"
           >
             {t.editor.backToHistory}
+          </button>
+          <button
+            type="button"
+            onClick={onCreateSample}
+            disabled={creatingSample}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--nova-accent)] px-4 py-2 text-xs font-semibold text-[var(--nova-accent-ink)] hover:opacity-90 disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            {creatingSample ? '…' : t.editor.createSample}
           </button>
         </div>
       </div>
